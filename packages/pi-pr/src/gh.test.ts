@@ -12,6 +12,7 @@ function fakeExec(result: { stdout?: string; code?: number } | Error): GhExec {
         stderr: "",
         code: result.code ?? 0,
         killed: false,
+        truncated: false,
       };
     }),
   };
