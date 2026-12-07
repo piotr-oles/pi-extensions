@@ -24,11 +24,18 @@ describe("pi-steer", { timeout: 30_000 }, () => {
       systemPrompt: "Base system prompt",
     });
 
+    let seenSystemPrompt = "";
+    t.session.subscribe((event: { type: string }) => {
+      if (event.type === "turn_start") {
+        seenSystemPrompt = t.session.systemPrompt;
+      }
+    });
+
     await t.run(when("Test pi-steer", [says("Done.")]));
 
     const expectedInstructions = SECTIONS.map((name) => loadSection(name)).join("\n\n");
-    expect(t.session.agent.state.systemPrompt).toContain("Base system prompt");
-    expect(t.session.agent.state.systemPrompt).toContain(expectedInstructions);
+    expect(seenSystemPrompt).toContain("Base system prompt");
+    expect(seenSystemPrompt).toContain(expectedInstructions);
     expect(t.session.sessionManager.getEntries()).toContainEqual(
       expect.objectContaining({
         type: "custom",
@@ -44,14 +51,20 @@ describe("pi-steer", { timeout: 30_000 }, () => {
       extensionFactories: [piSteer],
       systemPrompt: "Base system prompt",
     });
+    let seenSystemPrompt = "";
+    t.session.subscribe((event: { type: string }) => {
+      if (event.type === "turn_start") {
+        seenSystemPrompt = t.session.systemPrompt;
+      }
+    });
     await t.run(when("First turn", [says("Done.")]));
 
     process.env.PI_STEER = "strategic-programming";
     await t.session.reload();
     await t.run(when("Second turn", [says("Done.")]));
 
-    expect(t.session.agent.state.systemPrompt).toContain(loadSection("ste100"));
-    expect(t.session.agent.state.systemPrompt).not.toContain(loadSection("strategic-programming"));
+    expect(seenSystemPrompt).toContain(loadSection("ste100"));
+    expect(seenSystemPrompt).not.toContain(loadSection("strategic-programming"));
     expect(
       t.session.sessionManager
         .getEntries()
