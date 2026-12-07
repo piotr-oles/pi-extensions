@@ -1,10 +1,27 @@
 import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
-import { DynamicBorder, getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  DynamicBorder,
+  estimateTokens,
+  getMarkdownTheme,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
+import {
+  type Component,
+  Markdown,
+  Text,
+  truncateToWidth,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 import type { DoneSubagentSessionEntry } from "../../domain/instance/done-subagent.js";
 import type { RunningAgentSessionEntry } from "../../domain/instance/running-subagent.js";
 import type { SubagentSessionEntry } from "../../domain/types.js";
-import { formatDuration, formatFilePath, formatUsage, getFirstLine } from "../../format.js";
+import {
+  formatDuration,
+  formatFilePath,
+  formatSi,
+  formatUsage,
+  getFirstLine,
+} from "../../format.js";
 import { InlineContainer } from "./inline-container.js";
 import { truncateToolLine } from "./truncate-tool-line.js";
 
@@ -190,20 +207,20 @@ class SubagentSummaryTextComponent implements Component {
   }
 
   render(width: number): string[] {
-    return [truncateToolLine(this.text(), width, "", true)];
+    return [truncateToolLine(this.text(width), width, "", true)];
   }
 
   invalidate() {}
 
-  private text(): string {
+  private text(width: number): string {
     const entry = this.entry;
     switch (entry.status) {
       case "queued":
         return this.queuedText();
       case "running":
-        return this.runningText(entry);
+        return this.runningText(entry, width);
       case "done":
-        return this.doneText(entry);
+        return this.doneText(entry, width);
       default:
         return "";
     }
@@ -214,17 +231,11 @@ class SubagentSummaryTextComponent implements Component {
     return theme.fg("dim", "queued");
   }
 
-  private runningText(running: RunningAgentSessionEntry): string {
-    const theme = this.theme;
-    const parts: string[] = [];
-    parts.push(theme.fg("dim", formatUsage(running.usage)));
-    if (running.lastMessage) {
-      const activity = this.lastActivity(running.lastMessage);
-      if (activity) {
-        parts.push(activity);
-      }
-    }
-    return parts.join(" · ");
+  private runningText(running: RunningAgentSessionEntry, width: number): string {
+    const usage = this.theme.fg("dim", formatUsage(running.usage));
+    const summary = this.withTokenStats(width, [usage]);
+    const activity = running.lastMessage && this.lastActivity(running.lastMessage);
+    return activity ? `${summary} · ${activity}` : summary;
   }
 
   private lastActivity(message: AssistantMessage): string | undefined {
@@ -278,7 +289,7 @@ class SubagentSummaryTextComponent implements Component {
     }
   }
 
-  private doneText(done: DoneSubagentSessionEntry): string {
+  private doneText(done: DoneSubagentSessionEntry, width: number): string {
     const theme = this.theme;
     const parts: string[] = [];
     if (done.result.status === "error") {
@@ -290,12 +301,31 @@ class SubagentSummaryTextComponent implements Component {
       parts.push(theme.fg("dim", "exceeded limit"));
     }
     parts.push(theme.fg("dim", formatUsage(done.usage)));
+    const trailing: string[] = [];
     if (done.cost) {
-      parts.push(theme.fg("dim", done.cost < 0.001 ? "<$0.001" : `$${done.cost.toFixed(3)}`));
+      trailing.push(theme.fg("dim", done.cost < 0.001 ? "<$0.001" : `$${done.cost.toFixed(3)}`));
     }
-    parts.push(theme.fg("dim", formatDuration(done.duration)));
-    return parts.join(" · ");
+    trailing.push(theme.fg("dim", formatDuration(done.duration)));
+
+    const reply = done.result.status === "completed" ? done.result.message : "";
+    return this.withTokenStats(width, parts, trailing, reply);
   }
+
+  private withTokenStats(
+    width: number,
+    before: string[],
+    after: string[] = [],
+    reply?: string,
+  ): string {
+    const sent = `↑${formatTokenEstimate(this.entry.prompt)}`;
+    const stats = reply === undefined ? sent : `${sent} ↓${formatTokenEstimate(reply)}`;
+    const withStats = [...before, this.theme.fg("dim", stats), ...after].join(" · ");
+    return visibleWidth(withStats) <= width ? withStats : [...before, ...after].join(" · ");
+  }
+}
+
+function formatTokenEstimate(text: string): string {
+  return formatSi(estimateTokens({ role: "user", content: text, timestamp: 0 })).replace("K", "k");
 }
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
