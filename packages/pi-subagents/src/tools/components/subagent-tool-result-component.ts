@@ -290,6 +290,9 @@ class SubagentSummaryTextComponent implements Component {
       parts.push(theme.fg("dim", "exceeded limit"));
     }
     parts.push(theme.fg("dim", formatUsage(done.usage)));
+    if (done.cost) {
+      parts.push(theme.fg("dim", done.cost < 0.001 ? "<$0.001" : `$${done.cost.toFixed(3)}`));
+    }
     parts.push(theme.fg("dim", formatDuration(done.duration)));
     return parts.join(" · ");
   }

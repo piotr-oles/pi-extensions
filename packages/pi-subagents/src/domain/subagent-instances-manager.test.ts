@@ -32,7 +32,7 @@ import { createAgentSession } from "@earendil-works/pi-coding-agent";
 type EventHandler = (event: AgentSessionEvent) => void | Promise<void>;
 
 interface MockSessionOptions {
-  promptImpl?: () => Promise<void>;
+  promptImpl?: (prompt: string) => Promise<void>;
   captureSubscribe?: { handler: EventHandler | null };
 }
 
@@ -59,6 +59,7 @@ function makeMockSession({ promptImpl, captureSubscribe }: MockSessionOptions = 
     },
     getLastAssistantText: vi.fn().mockReturnValue("done result"),
     getContextUsage: vi.fn().mockReturnValue(undefined),
+    getSessionStats: vi.fn().mockReturnValue({ cost: 0 }),
   };
 }
 
@@ -750,6 +751,30 @@ describe("AgentInstancesManager", () => {
       });
       expect(manager.getInstance(id)?.prompt).toBe("follow-2");
     });
+  });
+
+  it("records each run's cost separately when a follow-up reuses the session", async () => {
+    let cost = 0;
+    const session = makeMockSession({
+      promptImpl: async (prompt: string) => {
+        cost += prompt === "first" ? 0.012 : 0.003;
+      },
+    });
+    session.getSessionStats.mockImplementation(() => ({ cost }));
+    vi.mocked(createAgentSession).mockResolvedValue({ session } as never);
+
+    const first = await spawn({ description: "First", prompt: "first", availableTools: [] }).done;
+    cost += 0.001;
+    const followUp = await manager.followUp({
+      id: first.id,
+      prompt: "follow-up",
+      description: "Follow up",
+      signal: undefined,
+      onUpdate: () => {},
+    });
+
+    expect(first.toEntry().cost).toBeCloseTo(0.012, 6);
+    expect(followUp.toEntry().cost).toBeCloseTo(0.003, 6);
   });
 
   describe("usage reporting", () => {

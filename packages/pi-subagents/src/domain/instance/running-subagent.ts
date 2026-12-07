@@ -51,6 +51,7 @@ export class RunningSubagent {
   readonly startedAt: number;
 
   private readonly state: RunningAgentState;
+  private readonly initialCost: number;
 
   get name() {
     return this.config.template.name;
@@ -80,6 +81,7 @@ export class RunningSubagent {
     this.config = instance.config;
     this.session = instance.session;
     this.startedAt = startedAt;
+    this.initialCost = this.session.getSessionStats().cost;
     this.state = {
       turn: 0,
       steered: false,
@@ -109,6 +111,10 @@ export class RunningSubagent {
 
   get duration(): number {
     return Date.now() - this.startedAt;
+  }
+
+  get cost(): number {
+    return this.session.getSessionStats().cost - this.initialCost;
   }
 
   async steer(message: string): Promise<RunningSubagent> {
