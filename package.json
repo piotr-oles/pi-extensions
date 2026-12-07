@@ -34,16 +34,10 @@
     "semantic-release-monorepo": "^8.0.2"
   },
   "overrides": {
-    "@piotr-oles/pi-file-link": {
-      "@earendil-works/pi-agent-core": "1.6.0",
-      "@earendil-works/pi-ai": "1.6.0",
-      "@earendil-works/pi-coding-agent": "1.6.0",
-      "@earendil-works/pi-tui": "1.6.0"
-    },
-    "@earendil-works/pi-agent-core": "0.80.10",
-    "@earendil-works/pi-ai": "0.80.10",
-    "@earendil-works/pi-coding-agent": "0.80.10",
-    "@earendil-works/pi-tui": "0.80.10"
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0"
   },
   "volta": {
     "node": "24.21.0"
