@@ -98,7 +98,7 @@ export class SubagentTemplateDetailsComponent implements Component {
     }
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.container.render(width);
   }
 
@@ -116,7 +116,7 @@ class DetailsRow implements Component {
     this.box.addChild(new Text(`${paddedKey}${value}`, 0, 0));
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.box.render(width);
   }
 
@@ -144,7 +144,7 @@ class InstructionsPreview implements Component {
     }
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.box.render(width);
   }
 

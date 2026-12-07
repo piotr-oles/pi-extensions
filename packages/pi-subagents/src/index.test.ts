@@ -56,9 +56,12 @@ type BeforeAgentStartHandler = (
   ctx: ExtensionContext,
 ) => Promise<{ systemPrompt: string } | undefined>;
 
-function makeEvent(overrides: Partial<BeforeAgentStartEvent> = {}): BeforeAgentStartEvent {
+function makeEvent(
+  overrides: Partial<Extract<BeforeAgentStartEvent, { messageType: "user" }>> = {},
+): BeforeAgentStartEvent {
   return {
     type: "before_agent_start",
+    messageType: "user",
     systemPrompt: "base system prompt",
     prompt: "user prompt",
     systemPromptOptions: {} as never,

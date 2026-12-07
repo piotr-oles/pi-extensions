@@ -108,7 +108,7 @@ class SubagentTemplateOptionComponent implements Component {
     return `${prefix} ${name} · ${model}`;
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.box.render(width);
   }
 

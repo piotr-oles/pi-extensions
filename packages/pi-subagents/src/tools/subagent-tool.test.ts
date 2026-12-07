@@ -1,10 +1,14 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ExtensionToolContext,
+} from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
   initTheme,
   ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
-import { ProcessTerminal, sliceByColumn, TUI } from "@earendil-works/pi-tui";
+import { ProcessTerminal, sliceByColumn, TuiMainScreen } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SubagentInstancesManager } from "../domain/subagent-instances-manager.js";
@@ -25,7 +29,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
 
 const providerError = "No API key found for google.";
 
-function makeContext(): ExtensionContext {
+function makeContext(): ExtensionToolContext {
   return {
     cwd: "/tmp",
     model: undefined,
@@ -35,7 +39,7 @@ function makeContext(): ExtensionContext {
       setWorkingIndicator: vi.fn(),
       setWorkingMessage: vi.fn(),
     },
-  } as unknown as ExtensionContext;
+  } as unknown as ExtensionToolContext;
 }
 
 async function makeFailedManager(ctx: ExtensionContext): Promise<SubagentInstancesManager> {
@@ -224,7 +228,7 @@ function makeToolCard(): ToolExecutionComponent {
     { name: "developer", description: "Review the proposed changes" },
     undefined,
     tool,
-    new TUI(new ProcessTerminal()),
+    new TuiMainScreen(new ProcessTerminal()),
     cwd,
   );
 }
