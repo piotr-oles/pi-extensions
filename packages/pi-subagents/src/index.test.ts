@@ -1,4 +1,6 @@
 import type {
+  AgentSession,
+  AgentSessionEvent,
   BeforeAgentStartEvent,
   ExtensionAPI,
   ExtensionContext,
@@ -6,6 +8,7 @@ import type {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SUBAGENT_INIT_ENTRY_TYPE } from "./constants.js";
 import type { SubagentConfig, SubagentEntry } from "./domain/subagent-config.js";
+import type { SubagentInstancesManagerOptions } from "./domain/subagent-instances-manager.js";
 import type { SubagentTemplate } from "./domain/subagent-template.js";
 import piSubagents from "./index.js";
 import { makeAgentConfig, makeAgentTemplate } from "./test-helpers.js";
@@ -17,7 +20,12 @@ interface MockTemplatesManager {
   listEnabledTemplates: ReturnType<typeof vi.fn>;
 }
 
+interface MockInstancesManager {
+  options: SubagentInstancesManagerOptions | undefined;
+}
+
 let capturedTemplatesManager: MockTemplatesManager | undefined;
+let capturedInstancesManager: MockInstancesManager | undefined;
 
 vi.mock("./domain/subagent-templates-manager.js", () => ({
   SubagentTemplatesManager: vi.fn().mockImplementation(() => {
@@ -40,7 +48,12 @@ vi.mock("./domain/subagent-templates-manager.js", () => ({
 }));
 
 vi.mock("./domain/subagent-instances-manager.js", () => ({
-  SubagentInstancesManager: vi.fn().mockImplementation(() => ({})),
+  SubagentInstancesManager: vi
+    .fn()
+    .mockImplementation((_maxConcurrent: number, options?: SubagentInstancesManagerOptions) => {
+      capturedInstancesManager = { options };
+      return capturedInstancesManager;
+    }),
 }));
 
 vi.mock("./tools/subagent-tool.js", () => ({
@@ -97,18 +110,21 @@ function makeLegacyEntry(includedSubagents: string[]) {
 async function setupExtension(): Promise<{
   pi: ExtensionAPI;
   templatesManager: MockTemplatesManager;
+  instancesManager: MockInstancesManager;
   getHandler: () => BeforeAgentStartHandler;
+  getEventHandler: (event: string) => (...args: unknown[]) => unknown;
 }> {
-  const handlers: Map<string, BeforeAgentStartHandler> = new Map();
+  const handlers: Map<string, (...args: unknown[]) => unknown> = new Map();
 
   const pi = {
     registerFlag: vi.fn(),
     registerTool: vi.fn(),
     registerCommand: vi.fn(),
     getFlag: vi.fn().mockReturnValue("4"),
-    on: vi.fn().mockImplementation((event: string, handler: BeforeAgentStartHandler) => {
+    on: vi.fn().mockImplementation((event: string, handler: (...args: unknown[]) => unknown) => {
       handlers.set(event, handler);
     }),
+    appendUsage: vi.fn(),
     getActiveTools: vi.fn().mockReturnValue([]),
     getThinkingLevel: vi.fn().mockReturnValue("off"),
     setActiveTools: vi.fn(),
@@ -119,14 +135,23 @@ async function setupExtension(): Promise<{
   await piSubagents(pi);
 
   const templatesManager = capturedTemplatesManager!;
+  const instancesManager = capturedInstancesManager!;
 
   return {
     pi,
     templatesManager,
+    instancesManager,
     getHandler: () => {
       const h = handlers.get("before_agent_start");
       if (!h) {
         throw new Error("before_agent_start handler not registered");
+      }
+      return h as BeforeAgentStartHandler;
+    },
+    getEventHandler: (event: string) => {
+      const h = handlers.get(event);
+      if (!h) {
+        throw new Error(`${event} handler not registered`);
       }
       return h;
     },
@@ -285,6 +310,61 @@ describe("piSubagents before_agent_start", () => {
       const ctx = makeMockCtx([]);
       const result = await handler(makeEvent(), ctx);
       expect(result).toBeUndefined();
+    });
+  });
+
+  describe("usage wiring and shutdown", () => {
+    it("forwards attached session usage to pi.appendUsage and stops on session_shutdown", async () => {
+      const setup = await setupExtension();
+      const listeners = new Set<(event: AgentSessionEvent) => void>();
+      const childSession = {
+        subscribe: (listener: (event: AgentSessionEvent) => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      } as unknown as AgentSession;
+
+      setup.instancesManager.options?.usageForwarder?.attach(childSession, "explorer");
+
+      const usage = {
+        input: 100,
+        output: 50,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 150,
+        cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
+      };
+      const event = {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          usage,
+        },
+      } as unknown as AgentSessionEvent;
+
+      for (const listener of listeners) {
+        listener(event);
+      }
+
+      expect(setup.pi.appendUsage).toHaveBeenCalledWith({
+        kind: "subagent",
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        usage,
+        note: "explorer",
+      });
+
+      vi.mocked(setup.pi.appendUsage).mockClear();
+      const onShutdown = setup.getEventHandler("session_shutdown");
+      onShutdown({ type: "session_shutdown", reason: "quit" }, makeMockCtx());
+
+      expect(listeners.size).toBe(0);
+      for (const listener of listeners) {
+        listener(event);
+      }
+      expect(setup.pi.appendUsage).not.toHaveBeenCalled();
     });
   });
 });

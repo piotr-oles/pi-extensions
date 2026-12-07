@@ -5,6 +5,7 @@ import type { SubagentConfig, SubagentEntry } from "./domain/subagent-config.js"
 import { SubagentInstancesManager } from "./domain/subagent-instances-manager.js";
 import { buildModelKey } from "./domain/subagent-model.js";
 import { SubagentTemplatesManager } from "./domain/subagent-templates-manager.js";
+import { SubagentUsageForwarder } from "./domain/subagent-usage-forwarder.js";
 import { getMaxConcurrent, registerFlags } from "./flags.js";
 import { updateAgentSystemPropmt, updateSubagentSystemPrompt } from "./system-prompt.js";
 import { createSubagentTool } from "./tools/subagent-tool.js";
@@ -14,7 +15,10 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
 
   const templatesManager = new SubagentTemplatesManager(process.cwd());
   await templatesManager.reload();
-  const instanceManager = new SubagentInstancesManager(getMaxConcurrent(pi));
+  const usageForwarder = new SubagentUsageForwarder((record) => pi.appendUsage(record));
+  const instanceManager = new SubagentInstancesManager(getMaxConcurrent(pi), {
+    usageForwarder,
+  });
 
   pi.registerTool(createSubagentTool({ pi, instanceManager, templatesManager }));
 
@@ -30,6 +34,10 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
     if (config) {
       await applySubagentConfig(pi, ctx, templatesManager, config);
     }
+  });
+
+  pi.on("session_shutdown", () => {
+    usageForwarder.dispose();
   });
 
   pi.on("before_agent_start", async (event, ctx) => {

@@ -17,6 +17,7 @@ import { buildModelKey, findModel } from "./subagent-model.js";
 import { SubagentResourceLoader } from "./subagent-resource-loader.js";
 import { SubagentStore } from "./subagent-store.js";
 import type { SubagentTemplate } from "./subagent-template.js";
+import type { SubagentUsageForwarder } from "./subagent-usage-forwarder.js";
 import type { Subagent, SubagentByStatus, SubagentId, SubagentStatus } from "./types.js";
 
 const DEFAULT_THINKING_LEVEL: ThinkingLevel = "medium";
@@ -46,12 +47,18 @@ interface FollowUpParams {
 
 type ToolCallId = string;
 
+export interface SubagentInstancesManagerOptions {
+  usageForwarder?: SubagentUsageForwarder;
+}
+
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
   private readonly store: SubagentStore;
+  private readonly usageForwarder: SubagentUsageForwarder | undefined;
 
-  constructor(maxConcurrent: number) {
+  constructor(maxConcurrent: number, options: SubagentInstancesManagerOptions = {}) {
     this.store = new SubagentStore({ maxConcurrent });
+    this.usageForwarder = options.usageForwarder;
   }
 
   id(toolCallId: ToolCallId): SubagentId {
@@ -216,6 +223,7 @@ export class SubagentInstancesManager {
     sessionManager.appendCustomEntry(SUBAGENT_INIT_ENTRY_TYPE, {
       config,
     } satisfies SubagentEntry);
+    this.usageForwarder?.attach(session, config.template.name);
     return session;
   }
 }
