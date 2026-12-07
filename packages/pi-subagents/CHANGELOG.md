@@ -1,3 +1,11 @@
+# [@piotr-oles/pi-subagents-v1.2.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.1.0...@piotr-oles/pi-subagents-v1.2.0) (2026-12-07)
+
+
+### Features
+
+* **pi-subagents:** include subagent usage in session totals ([2082c26](https://github.com/piotr-oles/pi-extensions/commit/2082c26fae8c27d943bedd856ac5693dd4385303))
+* **pi-subagents:** render usage on done subagent ([b7174cc](https://github.com/piotr-oles/pi-extensions/commit/b7174cc6d25c8f4248163f5affb1a55da070c8b9))
+
 # [@piotr-oles/pi-subagents-v1.1.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.0.5...@piotr-oles/pi-subagents-v1.1.0) (2026-12-07)
 
 
