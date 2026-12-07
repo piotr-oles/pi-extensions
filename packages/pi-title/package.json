@@ -1,6 +1,6 @@
 {
   "name": "@piotr-oles/pi-title",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Pi Agent extension: generate a short session title from the first user message",
   "repository": {
     "type": "git",

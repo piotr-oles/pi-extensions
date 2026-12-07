@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-title-v1.1.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-title-v1.0.2...@piotr-oles/pi-title-v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **pi-title:** upgrade @earendil-works/pi-coding-agent to 1.8.0 ([af384ea](https://github.com/piotr-oles/pi-extensions/commit/af384ea8f68b15520deab05a1bb06fb313662820))
+
 # [@piotr-oles/pi-title-v1.0.2](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-title-v1.0.1...@piotr-oles/pi-title-v1.0.2) (2026-11-21)
 
 
