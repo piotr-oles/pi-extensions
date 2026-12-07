@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-subagents-v1.1.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.0.5...@piotr-oles/pi-subagents-v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **pi-subagents:** upgrade @earendil-works/pi-coding-agent to 1.8.0 ([99f1881](https://github.com/piotr-oles/pi-extensions/commit/99f1881cc1adca3dedeee70f0de47af1c5ddbd1e))
+
 # [@piotr-oles/pi-subagents-v1.0.5](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.0.4...@piotr-oles/pi-subagents-v1.0.5) (2026-11-21)
 
 
