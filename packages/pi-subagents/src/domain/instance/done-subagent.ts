@@ -34,6 +34,7 @@ export interface DoneSubagentSessionEntry {
   readonly duration: number;
   readonly turns: number;
   readonly usage: ContextUsage | undefined;
+  readonly cost?: number;
 }
 
 export class DoneSubagent {
@@ -47,6 +48,7 @@ export class DoneSubagent {
   readonly doneAt: number;
   readonly session: AgentSession;
   readonly turns: number;
+  readonly cost: number;
 
   get name(): string {
     return this.config.template.name;
@@ -66,6 +68,7 @@ export class DoneSubagent {
     this.doneAt = Date.now();
     this.session = instance.session;
     this.turns = instance.status === "running" ? instance.turn : 0;
+    this.cost = instance.status === "running" ? instance.cost : 0;
   }
 
   followUp({ prompt, description }: FollowUpSubagentParams): QueuedSubagent {
@@ -92,6 +95,7 @@ export class DoneSubagent {
       duration: this.duration,
       turns: this.turns,
       usage: this.session.getContextUsage(),
+      cost: this.cost,
     };
   }
 }

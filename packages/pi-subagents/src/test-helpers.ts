@@ -78,6 +78,7 @@ export const mockSession: AgentSession = {
   subscribe: () => () => {},
   getLastAssistantText: () => undefined,
   getContextUsage: () => undefined,
+  getSessionStats: () => ({ cost: 0 }),
 } as unknown as AgentSession;
 
 export function makeAgentTemplate(overrides: Partial<SubagentTemplate> = {}): SubagentTemplate {

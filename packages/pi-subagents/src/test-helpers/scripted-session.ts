@@ -104,4 +104,8 @@ export class ScriptedSession {
   getContextUsage(): ContextUsage | undefined {
     return undefined;
   }
+
+  getSessionStats(): { cost: number } {
+    return { cost: 0 };
+  }
 }

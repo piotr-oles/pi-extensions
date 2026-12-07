@@ -4,6 +4,18 @@ import { makeDone, mockTheme } from "../../test-helpers.js";
 import { SubagentToolResultComponent } from "./subagent-tool-result-component.js";
 
 describe("SubagentToolResultComponent", () => {
+  it.each([
+    [0.012, "✓ 0 · $0.012 · 1.0s"],
+    [0.0002, "✓ 0 · <$0.001 · 1.0s"],
+    [0, "✓ 0 · 1.0s"],
+    [undefined, "✓ 0 · 1.0s"],
+  ])("renders done summary for cost %s", (cost, expected) => {
+    const entry = { ...makeDone().toEntry(), cost, duration: 1_000 };
+    const component = new SubagentToolResultComponent(entry, mockTheme, false, () => {});
+
+    expect(stripAnsi(component.render(120)[0]).trimEnd()).toBe(expected);
+  });
+
   it("renders multiline errors as a single-line summary", () => {
     const entry = {
       ...makeDone({
