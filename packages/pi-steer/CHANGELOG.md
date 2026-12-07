@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-steer-v2.1.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-steer-v2.0.0...@piotr-oles/pi-steer-v2.1.0) (2026-12-07)
+
+
+### Features
+
+* **pi-steer:** upgrade @earendil-works/pi-coding-agent to 1.8.0 ([c6e1ac8](https://github.com/piotr-oles/pi-extensions/commit/c6e1ac8cf50f1bb96ca81376b86c422629b2d3d0))
+
 # [@piotr-oles/pi-steer-v2.0.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-steer-v1.2.1...@piotr-oles/pi-steer-v2.0.0) (2026-11-21)
 
 
