@@ -91,6 +91,13 @@ describe("pi-bash-timeout", { timeout: 30_000 }, () => {
       mockTools: { bash: bash.handler },
     });
 
+    let seenSystemPrompt = "";
+    t.session.subscribe((event: { type: string }) => {
+      if (event.type === "turn_start") {
+        seenSystemPrompt = t.session.systemPrompt;
+      }
+    });
+
     await t.run(
       when("run", [
         calls("bash", { command: "echo hi" }),
@@ -100,8 +107,8 @@ describe("pi-bash-timeout", { timeout: 30_000 }, () => {
     );
 
     expect.soft(bash.executed.map((params) => params.timeout)).toEqual([10, 20]);
-    expect.soft(t.session.systemPrompt).toContain("Default timeout: 10s");
-    expect.soft(t.session.systemPrompt).toContain("Maximum timeout: 20s");
+    expect.soft(seenSystemPrompt).toContain("Default timeout: 10s");
+    expect.soft(seenSystemPrompt).toContain("Maximum timeout: 20s");
   });
 
   it("does not touch non-bash tool calls", async () => {
