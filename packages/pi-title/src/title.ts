@@ -1,4 +1,4 @@
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, ProviderHeaders } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 
 interface GenerateSessionTitleParams {
@@ -6,7 +6,7 @@ interface GenerateSessionTitleParams {
   maxLength: number;
   model: Model<Api>;
   apiKey: string | undefined;
-  headers: Record<string, string> | undefined;
+  headers: ProviderHeaders | undefined;
   signal?: AbortSignal;
   previousTitle?: string;
 }
