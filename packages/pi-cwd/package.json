@@ -1,6 +1,6 @@
 {
   "name": "@piotr-oles/pi-cwd",
-  "version": "0.3.0",
+  "version": "1.2.0",
   "description": "Pi Coding Agent extension: block absolute cwd paths in tool calls",
   "repository": {
     "type": "git",
