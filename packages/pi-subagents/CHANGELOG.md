@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-subagents-v1.3.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.2.0...@piotr-oles/pi-subagents-v1.3.0) (2026-12-07)
+
+
+### Features
+
+* **pi-subagents:** show prompt and reply token estimates ([dfd2873](https://github.com/piotr-oles/pi-extensions/commit/dfd2873e35c8708255b5f08e9e26d329d621d156))
+
 # [@piotr-oles/pi-subagents-v1.2.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.1.0...@piotr-oles/pi-subagents-v1.2.0) (2026-12-07)
 
 
