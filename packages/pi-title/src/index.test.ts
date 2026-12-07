@@ -152,10 +152,17 @@ describe("pi-title", { timeout: 30_000 }, () => {
 
       // Newer pi fires before_agent_start for custom-message runs without a `prompt` field.
       await t.session.extensionRunner.emitBeforeAgentStart(
-        undefined as any,
-        undefined,
-        "",
-        {} as any,
+        {
+          messageType: "custom",
+          message: {
+            role: "custom",
+            customType: "test",
+            content: "hello",
+            display: false,
+            timestamp: Date.now(),
+          },
+        },
+        { cwd: t.cwd },
       );
 
       expect(errors).toEqual([]);
