@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-fence-v1.1.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-fence-v1.0.0...@piotr-oles/pi-fence-v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **pi-fence:** upgrade @earendil-works/pi-coding-agent to 1.8.0 ([0045392](https://github.com/piotr-oles/pi-extensions/commit/004539237bd18e27a3d50f3d194ddac0ab534dd0))
+
 # pi-fence
 
 ## 0.1.0
