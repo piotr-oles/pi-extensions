@@ -1,8 +1,14 @@
-import type { AgentSessionEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Usage } from "@earendil-works/pi-ai";
+import type {
+  AgentSessionEvent,
+  ExtensionContext,
+  UsageRecord,
+} from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeAgentTemplate } from "../test-helpers.js";
 import type { DoneSubagent } from "./instance/done-subagent.js";
 import { SubagentInstancesManager } from "./subagent-instances-manager.js";
+import { SubagentUsageForwarder } from "./subagent-usage-forwarder.js";
 
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
   const original = await importOriginal<typeof import("@earendil-works/pi-coding-agent")>();
@@ -31,19 +37,46 @@ interface MockSessionOptions {
 }
 
 function makeMockSession({ promptImpl, captureSubscribe }: MockSessionOptions = {}) {
+  const listeners = new Set<EventHandler>();
   return {
     sessionId: "mock",
     steer: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn().mockResolvedValue(undefined),
     prompt: vi.fn().mockImplementation(promptImpl ?? (() => new Promise<void>(() => {}))),
     subscribe: vi.fn().mockImplementation((cb: EventHandler) => {
+      listeners.add(cb);
       if (captureSubscribe) {
         captureSubscribe.handler = cb;
       }
-      return () => {};
+      return () => {
+        listeners.delete(cb);
+      };
     }),
+    emit: (event: AgentSessionEvent) => {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    },
     getLastAssistantText: vi.fn().mockReturnValue("done result"),
     getContextUsage: vi.fn().mockReturnValue(undefined),
+  };
+}
+
+function makeUsage(overrides: Partial<Usage> = {}): Usage {
+  return {
+    input: 100,
+    output: 50,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 150,
+    cost: {
+      input: 0.001,
+      output: 0.002,
+      cacheRead: 0,
+      cacheWrite: 0,
+      total: 0.003,
+    },
+    ...overrides,
   };
 }
 
@@ -716,6 +749,92 @@ describe("AgentInstancesManager", () => {
         onUpdate: () => {},
       });
       expect(manager.getInstance(id)?.prompt).toBe("follow-2");
+    });
+  });
+
+  describe("usage reporting", () => {
+    it("attaches spawned session to usageForwarder and continues reporting on followUp", async () => {
+      const records: UsageRecord[] = [];
+      const usageForwarder = new SubagentUsageForwarder((record) => records.push(record));
+      manager = new SubagentInstancesManager(4, { usageForwarder });
+
+      const firstUsage = makeUsage({ input: 100, output: 10, totalTokens: 110 });
+      const followUpUsage = makeUsage({ input: 200, output: 20, totalTokens: 220 });
+      let runCount = 0;
+      const s = makeMockSession({
+        promptImpl: async () => {
+          runCount++;
+          s.emit({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              provider: "anthropic",
+              model: "claude-sonnet-4-5",
+              usage: runCount === 1 ? firstUsage : followUpUsage,
+            },
+          } as unknown as AgentSessionEvent);
+        },
+      });
+      vi.mocked(createAgentSession).mockResolvedValue({ session: s } as never);
+
+      const first = await spawn({ description: "a", prompt: "p1", availableTools: [] }).done;
+      expect(records).toHaveLength(1);
+
+      await manager.followUp({
+        id: first.id,
+        prompt: "p2",
+        description: "b",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+
+      expect(records).toEqual([
+        {
+          kind: "subagent",
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          usage: firstUsage,
+          note: "tester",
+        },
+        {
+          kind: "subagent",
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          usage: followUpUsage,
+          note: "tester",
+        },
+      ]);
+    });
+
+    it("does not forward usage if usageForwarder is disposed while session creation is in flight", async () => {
+      const records: UsageRecord[] = [];
+      const usageForwarder = new SubagentUsageForwarder((record) => records.push(record));
+      manager = new SubagentInstancesManager(4, { usageForwarder });
+
+      const s = makeMockSession();
+      let resolveCreate!: (value: unknown) => void;
+      vi.mocked(createAgentSession).mockReturnValue(
+        new Promise((res) => {
+          resolveCreate = res;
+        }) as never,
+      );
+
+      spawn({ description: "a", prompt: "p", availableTools: [] });
+      usageForwarder.dispose();
+      resolveCreate({ session: s });
+      await flushMicrotasks();
+
+      s.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          usage: makeUsage(),
+        },
+      } as unknown as AgentSessionEvent);
+
+      expect(records).toEqual([]);
     });
   });
 });
