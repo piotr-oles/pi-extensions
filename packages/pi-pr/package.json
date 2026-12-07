@@ -32,13 +32,13 @@
     "release": "semantic-release -e semantic-release-monorepo -e ../../.releaserc.json"
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": "*",
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-agent-core": "^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "0.80.10",
-    "@earendil-works/pi-ai": "0.80.10",
-    "@earendil-works/pi-coding-agent": "0.80.10",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "typescript": "^5.8.3",
     "vitest": "^3.2.1"
   }
