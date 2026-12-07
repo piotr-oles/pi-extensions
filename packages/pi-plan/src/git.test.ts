@@ -4,10 +4,16 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { commitFile, computeGitDiff, ensureGitRepo, formatLineDiff, getRepoName } from "./git.js";
 
-type ExecResult = { stdout: string; stderr: string; code: number; killed: boolean };
+type ExecResult = {
+  stdout: string;
+  stderr: string;
+  code: number;
+  killed: boolean;
+  truncated: boolean;
+};
 type ExecFn = (command: string, args: string[]) => Promise<ExecResult>;
 
-const ok = (): ExecResult => ({ stdout: "", stderr: "", code: 0, killed: false });
+const ok = (): ExecResult => ({ stdout: "", stderr: "", code: 0, killed: false, truncated: false });
 
 describe("getRepoName", () => {
   it("returns directory basename", () => {
