@@ -166,7 +166,7 @@ class DoneSubagentDetailsComponent implements Component {
     this.markdown.invalidate();
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.markdown.render(width);
   }
 
@@ -248,8 +248,13 @@ class SubagentSummaryTextComponent implements Component {
   private toolActivity(call: ToolCall): string | undefined {
     const theme = this.theme;
     switch (call.name) {
-      case "bash":
-        return theme.fg("dim", getFirstLine(call.arguments.command || "bash"));
+      case "bash": {
+        const command =
+          typeof call.arguments.command === "string" && call.arguments.command
+            ? call.arguments.command
+            : "bash";
+        return theme.fg("dim", getFirstLine(command));
+      }
       case "read":
       case "write":
       case "edit":

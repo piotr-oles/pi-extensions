@@ -53,6 +53,9 @@ const FG_COLORS: Record<ThemeColor, string> = {
   thinkingXhigh: "",
   thinkingMax: "",
   bashMode: "",
+  scrollbarTrack: "",
+  scrollbarThumb: "",
+  searchMatchText: "",
 };
 
 const BG_COLORS = {

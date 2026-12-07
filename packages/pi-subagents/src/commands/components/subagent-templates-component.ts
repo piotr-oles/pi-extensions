@@ -80,7 +80,7 @@ export class SubagentTemplatesComponent implements Component {
     this.tui.requestRender();
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.mode === "detail"
       ? this.detailContainer.render(width)
       : this.listContainer.render(width);
