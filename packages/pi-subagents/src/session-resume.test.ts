@@ -183,4 +183,68 @@ describe("pi-subagents session lifecycle", () => {
 
     expect(result.details.id).toBe("3");
   });
+
+  it("document broken subagent pruning on session_tree branch switch", async () => {
+    const file1 = createSessionFile("subagent-1.jsonl");
+    const file2 = createSessionFile("subagent-2.jsonl");
+    const file2New = createSessionFile("subagent-2-new.jsonl");
+    const session1 = Object.assign(new ScriptedSessionBuilder().complete("first").build(), {
+      sessionFile: file1,
+    });
+    const session2 = Object.assign(new ScriptedSessionBuilder().complete("second").build(), {
+      sessionFile: file2,
+    });
+    const session2New = Object.assign(new ScriptedSessionBuilder().complete("new second").build(), {
+      sessionFile: file2New,
+    });
+    vi.mocked(SessionManager.create).mockReturnValue({ appendCustomEntry: vi.fn() } as never);
+    vi.mocked(createAgentSession)
+      .mockResolvedValueOnce({ session: session1 } as never)
+      .mockResolvedValueOnce({ session: session2 } as never)
+      .mockResolvedValueOnce({ session: session2New } as never);
+
+    const { tool, handlers } = await startExtension();
+    const initialCtx = makeCtx([]);
+    await handlers.get("session_start")?.({ type: "session_start", reason: "startup" }, initialCtx);
+
+    await tool.execute(
+      "tc-1",
+      { name: "developer", description: "First", prompt: "first task" },
+      undefined,
+      undefined,
+      initialCtx,
+    );
+    await tool.execute(
+      "tc-2",
+      { name: "developer", description: "Second", prompt: "second task" },
+      undefined,
+      undefined,
+      initialCtx,
+    );
+
+    const branchedCtx = makeCtx([
+      makePersistedEntry({ id: "1", toolCallId: "tc-1", sessionFile: file1 }),
+    ]);
+    await handlers.get("session_tree")?.({ type: "session_tree" }, branchedCtx);
+
+    const abandoned = await tool.execute(
+      "tc-follow-abandoned",
+      { id: "2", name: "developer", description: "Follow abandoned", prompt: "continue" },
+      undefined,
+      undefined,
+      branchedCtx,
+    );
+    // Broken: session_tree is not handled, so abandoned subagent #2 stays reachable in memory
+    expect(abandoned.details.id).toBe("2");
+
+    const spawnedOnBranch = await tool.execute(
+      "tc-new-2",
+      { name: "developer", description: "New second", prompt: "alternate path" },
+      undefined,
+      undefined,
+      branchedCtx,
+    );
+    // Broken: next id is not reset to the active branch, so it skips to "3"
+    expect(spawnedOnBranch.details.id).toBe("3");
+  });
 });
