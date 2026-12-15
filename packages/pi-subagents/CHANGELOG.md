@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-subagents-v1.3.1](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.3.0...@piotr-oles/pi-subagents-v1.3.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **pi-subagents:** resume persisted subagents across session reloads ([#85](https://github.com/piotr-oles/pi-extensions/issues/85)) ([ba55810](https://github.com/piotr-oles/pi-extensions/commit/ba558108ae766de204f95dcd5cfe9f60621ed16b))
+
 # [@piotr-oles/pi-subagents-v1.3.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.2.0...@piotr-oles/pi-subagents-v1.3.0) (2026-12-07)
 
 
