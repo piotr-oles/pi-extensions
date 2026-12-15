@@ -1,3 +1,13 @@
+# [@piotr-oles/pi-subagents-v2.0.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.3.1...@piotr-oles/pi-subagents-v2.0.0) (2026-12-15)
+
+
+* feat(pi-subagents)!: align subagent format with Claude Code ([#86](https://github.com/piotr-oles/pi-extensions/issues/86)) ([2a8fd02](https://github.com/piotr-oles/pi-extensions/commit/2a8fd02dfda67d19924fc2a9bcbfa0c3cff76fc3))
+
+
+### BREAKING CHANGES
+
+* Subagent definitions now live in ~/.pi/agent/agents/ and .pi/agents/ and use Claude Code camelCase frontmatter fields (name, description, tools, disallowedTools, model, effort, maxTurns, graceTurns, skills, enabled). Legacy subagents/ directories and deprecated frontmatter keys (included_tools, included_skills, included_subagents, thinking, max_turns, grace_turns) are no longer loaded; a startup warning and /migrate-pi-subagents command are registered when outdated files are detected.
+
 # [@piotr-oles/pi-subagents-v1.3.1](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.3.0...@piotr-oles/pi-subagents-v1.3.1) (2026-12-15)
 
 
