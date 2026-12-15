@@ -6,11 +6,13 @@ import {
   createAgentSession,
   type ExtensionContext,
   getAgentDir,
+  type SessionEntry,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
-import type { DoneSubagent } from "./instance/done-subagent.js";
+import type { DoneSubagent, DoneSubagentSessionEntry } from "./instance/done-subagent.js";
+import { PersistedSubagent } from "./instance/persisted-subagent.js";
 import { QueuedSubagent } from "./instance/queued-subagent.js";
 import type { SubagentConfig, SubagentEntry } from "./subagent-config.js";
 import { buildModelKey, findModel } from "./subagent-model.js";
@@ -39,6 +41,7 @@ interface SpawnParams {
 }
 interface FollowUpParams {
   id: SubagentId;
+  ctx: ExtensionContext;
   prompt: string;
   description: string;
   signal: AbortSignal | undefined;
@@ -53,6 +56,8 @@ export interface SubagentInstancesManagerOptions {
 
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
+  private nextId = 1;
+  private readonly opening = new Set<SubagentId>();
   private readonly store: SubagentStore;
   private readonly usageForwarder: SubagentUsageForwarder | undefined;
 
@@ -61,12 +66,27 @@ export class SubagentInstancesManager {
     this.usageForwarder = options.usageForwarder;
   }
 
+  restore(entries: readonly SessionEntry[]): void {
+    this.ids.clear();
+    this.nextId = 1;
+    const persisted = new Map<SubagentId, PersistedSubagent>();
+    for (const { toolCallId, details } of readPersistedSubagents(entries)) {
+      this.ids.set(toolCallId, details.id);
+      persisted.set(details.id, new PersistedSubagent(details));
+      const numericId = Number.parseInt(details.id, 10);
+      if (String(numericId) === details.id && numericId >= this.nextId) {
+        this.nextId = numericId + 1;
+      }
+    }
+    this.store.restore(Array.from(persisted.values()));
+  }
+
   id(toolCallId: ToolCallId): SubagentId {
     const existing = this.ids.get(toolCallId);
     if (existing) {
       return existing;
     }
-    const id = String(this.ids.size + 1);
+    const id = String(this.nextId++);
     this.ids.set(toolCallId, id);
     return id;
   }
@@ -122,31 +142,42 @@ export class SubagentInstancesManager {
 
   async followUp({
     id,
+    ctx,
     prompt,
     description,
     signal,
     onUpdate,
   }: FollowUpParams): Promise<DoneSubagent> {
+    if (this.opening.has(id)) {
+      throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
+    }
     const instance = this.store.get(id);
     if (!instance) {
       throw new Error(`Unknown subagent instance with id ${id}.`);
-    } else if (instance.status !== "done") {
-      throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
     }
-    const queued = instance.followUp({
-      prompt,
-      description,
-    });
-    onUpdate(queued);
 
-    return new Promise((resolve) => {
-      this.store.enqueue({
-        signal,
-        queued,
-        onUpdate,
-        onDone: resolve,
-      });
-    });
+    if (instance.status === "done") {
+      return this.enqueueSubagent(instance.followUp({ prompt, description }), signal, onUpdate);
+    }
+
+    if (instance.status === "persisted") {
+      this.opening.add(id);
+      try {
+        const queued = await instance.followUp({
+          prompt,
+          description,
+          openSession: (sessionFile, config) => {
+            const resolvedModel = findModel(ctx.modelRegistry, config.model) ?? ctx.model;
+            return this.openSession(ctx.cwd, config, resolvedModel, sessionFile);
+          },
+        });
+        return this.enqueueSubagent(queued, signal, onUpdate);
+      } finally {
+        this.opening.delete(id);
+      }
+    }
+
+    throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
   }
 
   async steer(id: string, message: string): Promise<void> {
@@ -185,6 +216,23 @@ export class SubagentInstancesManager {
     return running.length > 0;
   }
 
+  private enqueueSubagent(
+    queued: QueuedSubagent,
+    signal: AbortSignal | undefined,
+    onUpdate: (instance: Subagent) => void,
+  ): Promise<DoneSubagent> {
+    onUpdate(queued);
+
+    return new Promise((resolve) => {
+      this.store.enqueue({
+        signal,
+        queued,
+        onUpdate,
+        onDone: resolve,
+      });
+    });
+  }
+
   private resolveIncludedTools(template: SubagentTemplate, availableTools: string[]): string[] {
     const canSpawn = (template.includedSubagents?.length ?? 0) > 0;
     const allowedTools = new Set(template.includedTools ?? availableTools);
@@ -209,6 +257,29 @@ export class SubagentInstancesManager {
     model: Model<Api> | undefined,
   ): Promise<AgentSession> {
     const sessionManager = SessionManager.create(cwd, this.resolveSessionsDir(cwd));
+    const session = await this.initAgentSession(cwd, config, model, sessionManager);
+    sessionManager.appendCustomEntry(SUBAGENT_INIT_ENTRY_TYPE, {
+      config,
+    } satisfies SubagentEntry);
+    return session;
+  }
+
+  private async openSession(
+    cwd: string,
+    config: SubagentConfig,
+    model: Model<Api> | undefined,
+    sessionFile: string,
+  ): Promise<AgentSession> {
+    const sessionManager = SessionManager.open(sessionFile, this.resolveSessionsDir(cwd));
+    return this.initAgentSession(cwd, config, model, sessionManager);
+  }
+
+  private async initAgentSession(
+    cwd: string,
+    config: SubagentConfig,
+    model: Model<Api> | undefined,
+    sessionManager: SessionManager,
+  ): Promise<AgentSession> {
     const resourceLoader = new SubagentResourceLoader(cwd, config);
     await resourceLoader.reload();
     const { session } = await createAgentSession({
@@ -220,10 +291,42 @@ export class SubagentInstancesManager {
       resourceLoader,
       thinkingLevel: config.thinkingLevel,
     });
-    sessionManager.appendCustomEntry(SUBAGENT_INIT_ENTRY_TYPE, {
-      config,
-    } satisfies SubagentEntry);
     this.usageForwarder?.attach(session, config.template.name);
     return session;
   }
+}
+
+function readPersistedSubagents(
+  entries: readonly SessionEntry[],
+): Array<{ toolCallId: ToolCallId; details: DoneSubagentSessionEntry }> {
+  const persisted: Array<{ toolCallId: ToolCallId; details: DoneSubagentSessionEntry }> = [];
+  for (const entry of entries) {
+    if (
+      entry.type === "message" &&
+      entry.message.role === "toolResult" &&
+      entry.message.toolName === "subagent" &&
+      !entry.message.isError &&
+      isDoneSubagentSessionEntry(entry.message.details)
+    ) {
+      persisted.push({
+        toolCallId: entry.message.toolCallId,
+        details: entry.message.details,
+      });
+    }
+  }
+  return persisted;
+}
+
+function isDoneSubagentSessionEntry(value: unknown): value is DoneSubagentSessionEntry {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Partial<DoneSubagentSessionEntry>;
+  return (
+    candidate.status === "done" &&
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    typeof candidate.config === "object" &&
+    candidate.config !== null
+  );
 }

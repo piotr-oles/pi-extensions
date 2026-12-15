@@ -1,12 +1,17 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import type {
   AgentSessionEvent,
   ExtensionContext,
+  SessionEntry,
   UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeAgentTemplate } from "../test-helpers.js";
+import { makeAgentConfig, makeAgentTemplate } from "../test-helpers.js";
 import type { DoneSubagent } from "./instance/done-subagent.js";
+import type { SubagentConfig } from "./subagent-config.js";
 import { SubagentInstancesManager } from "./subagent-instances-manager.js";
 import { SubagentUsageForwarder } from "./subagent-usage-forwarder.js";
 
@@ -15,7 +20,10 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
   return {
     ...original,
     createAgentSession: vi.fn(),
-    SessionManager: { create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }) },
+    SessionManager: {
+      create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+      open: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+    },
     SettingsManager: { create: vi.fn().mockReturnValue({}) },
     DefaultResourceLoader: vi
       .fn()
@@ -27,7 +35,7 @@ vi.mock("../infrastructure/subagents-resource-loader.js", () => ({
   SubagentsResourceLoader: vi.fn().mockImplementation(() => ({})),
 }));
 
-import { createAgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 
 type EventHandler = (event: AgentSessionEvent) => void | Promise<void>;
 
@@ -89,6 +97,43 @@ function makeMockCtx(): ExtensionContext {
       getAvailable: vi.fn().mockReturnValue([]),
     },
   } as unknown as ExtensionContext;
+}
+
+function makePersistedSubagentEntry(options: {
+  id: string;
+  toolCallId?: string;
+  sessionFile: string | undefined;
+  config?: SubagentConfig;
+}): SessionEntry {
+  return {
+    type: "message",
+    id: `entry-${options.id}`,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    message: {
+      role: "toolResult",
+      toolCallId: options.toolCallId ?? `tc-${options.id}`,
+      toolName: "subagent",
+      content: [{ type: "text", text: `Subagent "tester" with id ${options.id} completed.` }],
+      isError: false,
+      timestamp: 1000,
+      details: {
+        status: "done",
+        result: { status: "completed", message: "done", steered: false },
+        id: options.id,
+        prompt: "initial",
+        description: "Initial",
+        config: options.config ?? makeAgentConfig({ template }),
+        sessionFile: options.sessionFile,
+        startedAt: 100,
+        doneAt: 200,
+        duration: 100,
+        turns: 1,
+        usage: undefined,
+        cost: 0.01,
+      },
+    },
+  } as unknown as SessionEntry;
 }
 
 const template = makeAgentTemplate({ name: "tester", instructions: "do stuff" });
@@ -616,6 +661,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id: "99",
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -635,6 +681,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id: queued2Id,
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -651,6 +698,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id,
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -670,6 +718,7 @@ describe("AgentInstancesManager", () => {
 
       manager.followUp({
         id,
+        ctx,
         prompt: "follow",
         description: "d",
         signal: undefined,
@@ -692,6 +741,7 @@ describe("AgentInstancesManager", () => {
 
       const done = await manager.followUp({
         id,
+        ctx,
         prompt: "follow",
         description: "d",
         signal: undefined,
@@ -713,6 +763,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-prompt",
         description: "follow-desc",
         signal: undefined,
@@ -735,6 +786,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-1",
         description: "d",
         signal: undefined,
@@ -744,6 +796,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-2",
         description: "d",
         signal: undefined,
@@ -767,6 +820,7 @@ describe("AgentInstancesManager", () => {
     cost += 0.001;
     const followUp = await manager.followUp({
       id: first.id,
+      ctx,
       prompt: "follow-up",
       description: "Follow up",
       signal: undefined,
@@ -807,6 +861,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id: first.id,
+        ctx,
         prompt: "p2",
         description: "b",
         signal: undefined,
@@ -860,6 +915,83 @@ describe("AgentInstancesManager", () => {
       } as unknown as AgentSessionEvent);
 
       expect(records).toEqual([]);
+    });
+  });
+
+  describe("resuming persisted subagents", () => {
+    const tempDirs: string[] = [];
+
+    afterEach(() => {
+      for (const dir of tempDirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function createTempSessionFile(name = "subagent.jsonl"): string {
+      const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
+      tempDirs.push(dir);
+      const file = join(dir, name);
+      writeFileSync(file, '{"type":"session","version":3,"id":"s1","cwd":"/tmp"}\n');
+      return file;
+    }
+
+    it("throws when the persisted session file no longer exists on disk", async () => {
+      const missingFile = join(tmpdir(), "pi-subagents-missing-file-does-not-exist.jsonl");
+      const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
+      vi.mocked(createAgentSession).mockResolvedValue({ session: completingSession } as never);
+      manager.restore([makePersistedSubagentEntry({ id: "1", sessionFile: missingFile })]);
+
+      await expect(
+        manager.followUp({
+          id: "1",
+          ctx,
+          prompt: "continue",
+          description: "Continue",
+          signal: undefined,
+          onUpdate: () => {},
+        }),
+      ).rejects.toThrow(
+        `Cannot resume subagent with id 1: session file not found (${missingFile}).`,
+      );
+      expect(SessionManager.open).not.toHaveBeenCalled();
+    });
+
+    it("rejects a concurrent follow-up while the persisted session is still reopening", async () => {
+      const sessionFile = createTempSessionFile();
+      const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
+      let resolveOpen!: (value: unknown) => void;
+      vi.mocked(createAgentSession).mockReturnValue(
+        new Promise((res) => {
+          resolveOpen = res;
+        }) as never,
+      );
+      manager.restore([makePersistedSubagentEntry({ id: "1", sessionFile })]);
+
+      const first = manager.followUp({
+        id: "1",
+        ctx,
+        prompt: "first",
+        description: "First",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      const second = manager.followUp({
+        id: "1",
+        ctx,
+        prompt: "second",
+        description: "Second",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      const secondAssertion = expect(second).rejects.toThrow(
+        "Subagent with id 1 is not done, can't follow-up yet.",
+      );
+      await flushMicrotasks();
+      resolveOpen({ session: completingSession });
+
+      await secondAssertion;
+      await expect(first).resolves.toMatchObject({ status: "done", prompt: "first" });
+      expect(SessionManager.open).toHaveBeenCalledTimes(1);
     });
   });
 });

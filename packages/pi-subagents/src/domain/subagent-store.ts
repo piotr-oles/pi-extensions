@@ -1,4 +1,5 @@
 import type { DoneSubagent } from "./instance/done-subagent.js";
+import type { PersistedSubagent } from "./instance/persisted-subagent.js";
 import type { QueuedSubagent } from "./instance/queued-subagent.js";
 import type { RunningSubagent } from "./instance/running-subagent.js";
 import type { Subagent, SubagentId, SubagentStatus } from "./types.js";
@@ -10,8 +11,10 @@ export interface EnqueueSubagentParams {
   onDone: (done: DoneSubagent) => void;
 }
 
+type LiveSubagent = QueuedSubagent | RunningSubagent | DoneSubagent;
+
 interface SubagentEntry {
-  instance: Subagent;
+  instance: LiveSubagent;
   start: () => void;
   steer: (message: string) => Promise<void>;
   abort: () => void;
@@ -25,6 +28,7 @@ export class SubagentStore {
   private readonly queued: SubagentQueue = new SubagentQueue();
   private readonly running: SubagentMap = new Map();
   private readonly done: SubagentMap = new Map();
+  private readonly persisted: Map<SubagentId, PersistedSubagent> = new Map();
   private readonly maxConcurrent: number;
 
   constructor({ maxConcurrent }: SubagentStoreParams) {
@@ -39,8 +43,12 @@ export class SubagentStore {
         return this.running.has(id);
       case "done":
         return this.done.has(id);
+      case "persisted":
+        return this.persisted.has(id);
       case undefined:
-        return this.queued.has(id) || this.running.has(id) || this.done.has(id);
+        return (
+          this.queued.has(id) || this.running.has(id) || this.done.has(id) || this.persisted.has(id)
+        );
       default:
         return false;
     }
@@ -48,7 +56,10 @@ export class SubagentStore {
 
   get(id: string): Subagent | undefined {
     return (
-      this.queued.get(id)?.instance ?? this.running.get(id)?.instance ?? this.done.get(id)?.instance
+      this.queued.get(id)?.instance ??
+      this.running.get(id)?.instance ??
+      this.done.get(id)?.instance ??
+      this.persisted.get(id)
     );
   }
 
@@ -57,6 +68,7 @@ export class SubagentStore {
       ...Array.from(this.queued.values()).map((entry) => entry.instance),
       ...Array.from(this.running.values()).map((entry) => entry.instance),
       ...Array.from(this.done.values()).map((entry) => entry.instance),
+      ...Array.from(this.persisted.values()),
     ];
   }
 
@@ -67,7 +79,29 @@ export class SubagentStore {
     }
   }
 
+  restore(persisted: readonly PersistedSubagent[]): void {
+    const persistedById = new Map(persisted.map((instance) => [instance.id, instance]));
+    for (const [id, entry] of this.done) {
+      const match = persistedById.get(id);
+      if (
+        !match ||
+        (entry.instance.status === "done" &&
+          entry.instance.session.sessionFile !== match.sessionFile)
+      ) {
+        this.done.delete(id);
+      }
+    }
+    this.persisted.clear();
+    for (const instance of persisted) {
+      if (!this.done.has(instance.id)) {
+        this.persisted.set(instance.id, instance);
+      }
+    }
+  }
+
   enqueue(params: EnqueueSubagentParams): void {
+    this.persisted.delete(params.queued.id);
+    this.done.delete(params.queued.id);
     const entry: SubagentEntry = {
       instance: params.queued,
       start: () => {

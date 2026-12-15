@@ -22,6 +22,7 @@ interface MockTemplatesManager {
 
 interface MockInstancesManager {
   options: SubagentInstancesManagerOptions | undefined;
+  restore: ReturnType<typeof vi.fn>;
 }
 
 let capturedTemplatesManager: MockTemplatesManager | undefined;
@@ -51,7 +52,7 @@ vi.mock("./domain/subagent-instances-manager.js", () => ({
   SubagentInstancesManager: vi
     .fn()
     .mockImplementation((_maxConcurrent: number, options?: SubagentInstancesManagerOptions) => {
-      capturedInstancesManager = { options };
+      capturedInstancesManager = { options, restore: vi.fn() };
       return capturedInstancesManager;
     }),
 }));
@@ -91,6 +92,7 @@ function makeMockCtx(entries: unknown[] = [], availableModels: unknown[] = []): 
     },
     sessionManager: {
       getEntries: vi.fn().mockReturnValue(entries),
+      getBranch: vi.fn().mockReturnValue(entries),
     },
   } as unknown as ExtensionContext;
 }
