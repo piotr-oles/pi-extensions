@@ -921,7 +921,7 @@ describe("AgentInstancesManager", () => {
   });
 
   describe("resuming persisted subagents", () => {
-    it("document broken follow-up when the persisted session file no longer exists on disk", async () => {
+    it("throws when the persisted session file no longer exists on disk", async () => {
       const missingFile = join(tmpdir(), "pi-subagents-missing-file-does-not-exist.jsonl");
       const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
       vi.mocked(createAgentSession).mockResolvedValue({ session: completingSession } as never);
@@ -929,18 +929,19 @@ describe("AgentInstancesManager", () => {
         makePersistedSubagentEntry({ id: "1", sessionFile: missingFile }),
       ]);
 
-      const done = await manager.followUp({
-        id: "1",
-        ctx: resumedCtx,
-        prompt: "continue",
-        description: "Continue",
-        signal: undefined,
-        onUpdate: () => {},
-      });
-
-      // Broken: SessionManager.open silently initializes an empty session when the file is missing
-      expect(done.status).toBe("done");
-      expect(SessionManager.open).toHaveBeenCalledWith(missingFile, expect.any(String));
+      await expect(
+        manager.followUp({
+          id: "1",
+          ctx: resumedCtx,
+          prompt: "continue",
+          description: "Continue",
+          signal: undefined,
+          onUpdate: () => {},
+        }),
+      ).rejects.toThrow(
+        `Cannot resume subagent with id 1: session file not found (${missingFile}).`,
+      );
+      expect(SessionManager.open).not.toHaveBeenCalled();
     });
   });
 });

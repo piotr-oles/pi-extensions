@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -143,8 +144,13 @@ export class SubagentInstancesManager {
       });
     } else {
       const persisted = findPersistedSubagent(ctx.sessionManager.getBranch(), id);
-      if (!persisted?.sessionFile) {
+      if (!persisted) {
         throw new Error(`Unknown subagent instance with id ${id}.`);
+      }
+      if (!persisted.sessionFile || !existsSync(persisted.sessionFile)) {
+        throw new Error(
+          `Cannot resume subagent with id ${id}: session file not found (${persisted.sessionFile ?? "none"}).`,
+        );
       }
       const resolvedModel = findModel(ctx.modelRegistry, persisted.config.model) ?? ctx.model;
       const session = await this.openSession(
