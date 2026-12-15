@@ -30,6 +30,7 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    instanceManager.restore(ctx.sessionManager.getBranch());
     const config = readSubagentConfig(ctx);
     if (config) {
       await applySubagentConfig(pi, ctx, templatesManager, config);

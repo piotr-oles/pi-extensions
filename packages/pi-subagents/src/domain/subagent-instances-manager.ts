@@ -56,6 +56,7 @@ export interface SubagentInstancesManagerOptions {
 
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
+  private nextId = 1;
   private readonly opening = new Set<SubagentId>();
   private readonly store: SubagentStore;
   private readonly usageForwarder: SubagentUsageForwarder | undefined;
@@ -65,12 +66,24 @@ export class SubagentInstancesManager {
     this.usageForwarder = options.usageForwarder;
   }
 
+  restore(entries: readonly SessionEntry[]): void {
+    this.ids.clear();
+    this.nextId = 1;
+    for (const { toolCallId, details } of readPersistedSubagents(entries)) {
+      this.ids.set(toolCallId, details.id);
+      const numericId = Number.parseInt(details.id, 10);
+      if (String(numericId) === details.id && numericId >= this.nextId) {
+        this.nextId = numericId + 1;
+      }
+    }
+  }
+
   id(toolCallId: ToolCallId): SubagentId {
     const existing = this.ids.get(toolCallId);
     if (existing) {
       return existing;
     }
-    const id = String(this.ids.size + 1);
+    const id = String(this.nextId++);
     this.ids.set(toolCallId, id);
     return id;
   }
@@ -297,19 +310,33 @@ function findPersistedSubagent(
   id: SubagentId,
 ): DoneSubagentSessionEntry | undefined {
   let match: DoneSubagentSessionEntry | undefined;
+  for (const { details } of readPersistedSubagents(entries)) {
+    if (details.id === id) {
+      match = details;
+    }
+  }
+  return match;
+}
+
+function readPersistedSubagents(
+  entries: readonly SessionEntry[],
+): Array<{ toolCallId: ToolCallId; details: DoneSubagentSessionEntry }> {
+  const persisted: Array<{ toolCallId: ToolCallId; details: DoneSubagentSessionEntry }> = [];
   for (const entry of entries) {
     if (
       entry.type === "message" &&
       entry.message.role === "toolResult" &&
       entry.message.toolName === "subagent" &&
       !entry.message.isError &&
-      isDoneSubagentSessionEntry(entry.message.details) &&
-      entry.message.details.id === id
+      isDoneSubagentSessionEntry(entry.message.details)
     ) {
-      match = entry.message.details;
+      persisted.push({
+        toolCallId: entry.message.toolCallId,
+        details: entry.message.details,
+      });
     }
   }
-  return match;
+  return persisted;
 }
 
 function isDoneSubagentSessionEntry(value: unknown): value is DoneSubagentSessionEntry {

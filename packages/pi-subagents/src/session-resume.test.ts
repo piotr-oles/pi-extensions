@@ -146,7 +146,7 @@ describe("pi-subagents session lifecycle", () => {
     return { tool: registeredTool!, handlers };
   }
 
-  it("document broken subagent id restoration and collision after session_start", async () => {
+  it("preserves historical subagent ids and avoids id collisions when spawning after session_start", async () => {
     const file1 = createSessionFile("subagent-1.jsonl");
     const file2 = createSessionFile("subagent-2.jsonl");
     const file3 = createSessionFile("subagent-3.jsonl");
@@ -164,8 +164,7 @@ describe("pi-subagents session lifecycle", () => {
       mockTheme,
       { toolCallId: "tc-2", isPartial: false, expanded: false } as never,
     );
-    // Broken: session_start does not restore historical toolCallId -> id mappings
-    expect(stripAnsi(renderedCall.render(80).join("\n"))).toContain("#1");
+    expect(stripAnsi(renderedCall.render(80).join("\n"))).toContain("#2");
 
     const spawnedSession = Object.assign(
       new ScriptedSessionBuilder().complete("third answer").build(),
@@ -182,7 +181,6 @@ describe("pi-subagents session lifecycle", () => {
       ctx,
     );
 
-    // Broken: new subagent allocates id "2", colliding with historical subagent #2
-    expect(result.details.id).toBe("2");
+    expect(result.details.id).toBe("3");
   });
 });
