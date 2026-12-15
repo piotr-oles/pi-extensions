@@ -1,12 +1,16 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import type {
   AgentSessionEvent,
   ExtensionContext,
+  SessionEntry,
   UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeAgentTemplate } from "../test-helpers.js";
+import { makeAgentConfig, makeAgentTemplate } from "../test-helpers.js";
 import type { DoneSubagent } from "./instance/done-subagent.js";
+import type { SubagentConfig } from "./subagent-config.js";
 import { SubagentInstancesManager } from "./subagent-instances-manager.js";
 import { SubagentUsageForwarder } from "./subagent-usage-forwarder.js";
 
@@ -30,7 +34,7 @@ vi.mock("../infrastructure/subagents-resource-loader.js", () => ({
   SubagentsResourceLoader: vi.fn().mockImplementation(() => ({})),
 }));
 
-import { createAgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 
 type EventHandler = (event: AgentSessionEvent) => void | Promise<void>;
 
@@ -95,6 +99,43 @@ function makeMockCtx(branch: unknown[] = []): ExtensionContext {
       getBranch: vi.fn().mockReturnValue(branch),
     },
   } as unknown as ExtensionContext;
+}
+
+function makePersistedSubagentEntry(options: {
+  id: string;
+  toolCallId?: string;
+  sessionFile: string | undefined;
+  config?: SubagentConfig;
+}): SessionEntry {
+  return {
+    type: "message",
+    id: `entry-${options.id}`,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    message: {
+      role: "toolResult",
+      toolCallId: options.toolCallId ?? `tc-${options.id}`,
+      toolName: "subagent",
+      content: [{ type: "text", text: `Subagent "tester" with id ${options.id} completed.` }],
+      isError: false,
+      timestamp: 1000,
+      details: {
+        status: "done",
+        result: { status: "completed", message: "done", steered: false },
+        id: options.id,
+        prompt: "initial",
+        description: "Initial",
+        config: options.config ?? makeAgentConfig({ template }),
+        sessionFile: options.sessionFile,
+        startedAt: 100,
+        doneAt: 200,
+        duration: 100,
+        turns: 1,
+        usage: undefined,
+        cost: 0.01,
+      },
+    },
+  } as unknown as SessionEntry;
 }
 
 const template = makeAgentTemplate({ name: "tester", instructions: "do stuff" });
@@ -876,6 +917,30 @@ describe("AgentInstancesManager", () => {
       } as unknown as AgentSessionEvent);
 
       expect(records).toEqual([]);
+    });
+  });
+
+  describe("resuming persisted subagents", () => {
+    it("document broken follow-up when the persisted session file no longer exists on disk", async () => {
+      const missingFile = join(tmpdir(), "pi-subagents-missing-file-does-not-exist.jsonl");
+      const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
+      vi.mocked(createAgentSession).mockResolvedValue({ session: completingSession } as never);
+      const resumedCtx = makeMockCtx([
+        makePersistedSubagentEntry({ id: "1", sessionFile: missingFile }),
+      ]);
+
+      const done = await manager.followUp({
+        id: "1",
+        ctx: resumedCtx,
+        prompt: "continue",
+        description: "Continue",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+
+      // Broken: SessionManager.open silently initializes an empty session when the file is missing
+      expect(done.status).toBe("done");
+      expect(SessionManager.open).toHaveBeenCalledWith(missingFile, expect.any(String));
     });
   });
 });
