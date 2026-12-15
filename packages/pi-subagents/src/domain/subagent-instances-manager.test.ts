@@ -961,7 +961,7 @@ describe("AgentInstancesManager", () => {
       expect(SessionManager.open).not.toHaveBeenCalled();
     });
 
-    it("document broken concurrent follow-up while the persisted session is still reopening", async () => {
+    it("rejects a concurrent follow-up while the persisted session is still reopening", async () => {
       const sessionFile = createTempSessionFile();
       const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
       let resolveOpen!: (value: unknown) => void;
@@ -988,13 +988,15 @@ describe("AgentInstancesManager", () => {
         signal: undefined,
         onUpdate: () => {},
       });
+      const secondAssertion = expect(second).rejects.toThrow(
+        "Subagent with id 1 is not done, can't follow-up yet.",
+      );
       await flushMicrotasks();
       resolveOpen({ session: completingSession });
 
+      await secondAssertion;
       await expect(first).resolves.toMatchObject({ status: "done", prompt: "first" });
-      // Broken: both concurrent followUp calls open the same persisted session file simultaneously
-      await expect(second).resolves.toMatchObject({ status: "done", prompt: "second" });
-      expect(SessionManager.open).toHaveBeenCalledTimes(2);
+      expect(SessionManager.open).toHaveBeenCalledTimes(1);
     });
   });
 });

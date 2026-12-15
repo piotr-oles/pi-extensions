@@ -56,6 +56,7 @@ export interface SubagentInstancesManagerOptions {
 
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
+  private readonly opening = new Set<SubagentId>();
   private readonly store: SubagentStore;
   private readonly usageForwarder: SubagentUsageForwarder | undefined;
 
@@ -131,27 +132,30 @@ export class SubagentInstancesManager {
     signal,
     onUpdate,
   }: FollowUpParams): Promise<DoneSubagent> {
+    if (this.opening.has(id)) {
+      throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
+    }
     const instance = this.store.get(id);
-    let queued: QueuedSubagent;
 
     if (instance) {
       if (instance.status !== "done") {
         throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
       }
-      queued = instance.followUp({
-        prompt,
-        description,
-      });
-    } else {
-      const persisted = findPersistedSubagent(ctx.sessionManager.getBranch(), id);
-      if (!persisted) {
-        throw new Error(`Unknown subagent instance with id ${id}.`);
-      }
-      if (!persisted.sessionFile || !existsSync(persisted.sessionFile)) {
-        throw new Error(
-          `Cannot resume subagent with id ${id}: session file not found (${persisted.sessionFile ?? "none"}).`,
-        );
-      }
+      return this.enqueueSubagent(instance.followUp({ prompt, description }), signal, onUpdate);
+    }
+
+    const persisted = findPersistedSubagent(ctx.sessionManager.getBranch(), id);
+    if (!persisted) {
+      throw new Error(`Unknown subagent instance with id ${id}.`);
+    }
+    if (!persisted.sessionFile || !existsSync(persisted.sessionFile)) {
+      throw new Error(
+        `Cannot resume subagent with id ${id}: session file not found (${persisted.sessionFile ?? "none"}).`,
+      );
+    }
+
+    this.opening.add(id);
+    try {
       const resolvedModel = findModel(ctx.modelRegistry, persisted.config.model) ?? ctx.model;
       const session = await this.openSession(
         ctx.cwd,
@@ -159,25 +163,17 @@ export class SubagentInstancesManager {
         resolvedModel,
         persisted.sessionFile,
       );
-      queued = new QueuedSubagent({
+      const queued = new QueuedSubagent({
         id,
         prompt,
         description,
         config: persisted.config,
         session,
       });
+      return this.enqueueSubagent(queued, signal, onUpdate);
+    } finally {
+      this.opening.delete(id);
     }
-
-    onUpdate(queued);
-
-    return new Promise((resolve) => {
-      this.store.enqueue({
-        signal,
-        queued,
-        onUpdate,
-        onDone: resolve,
-      });
-    });
   }
 
   async steer(id: string, message: string): Promise<void> {
@@ -214,6 +210,23 @@ export class SubagentInstancesManager {
   isRunning(): boolean {
     const running = this.listInstances("running");
     return running.length > 0;
+  }
+
+  private enqueueSubagent(
+    queued: QueuedSubagent,
+    signal: AbortSignal | undefined,
+    onUpdate: (instance: Subagent) => void,
+  ): Promise<DoneSubagent> {
+    onUpdate(queued);
+
+    return new Promise((resolve) => {
+      this.store.enqueue({
+        signal,
+        queued,
+        onUpdate,
+        onDone: resolve,
+      });
+    });
   }
 
   private resolveIncludedTools(template: SubagentTemplate, availableTools: string[]): string[] {
