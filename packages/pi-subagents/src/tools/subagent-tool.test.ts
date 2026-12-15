@@ -1,11 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
   ExtensionToolContext,
+  SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
   initTheme,
+  SessionManager,
   ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import { ProcessTerminal, sliceByColumn, TuiMainScreen } from "@earendil-works/pi-tui";
@@ -14,7 +19,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SubagentInstancesManager } from "../domain/subagent-instances-manager.js";
 import { SubagentTemplatesManager } from "../domain/subagent-templates-manager.js";
 import { ScriptedSessionBuilder } from "../test-helpers/scripted-session-builder.js";
-import { makeAgentTemplate, makeDone, makeRunning, mockTheme } from "../test-helpers.js";
+import {
+  makeAgentConfig,
+  makeAgentTemplate,
+  makeDone,
+  makeRunning,
+  mockTheme,
+} from "../test-helpers.js";
 import { createSubagentTool } from "./subagent-tool.js";
 
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
@@ -22,18 +33,24 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
   return {
     ...original,
     createAgentSession: vi.fn(),
-    SessionManager: { create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }) },
+    SessionManager: {
+      create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+      open: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+    },
     SettingsManager: { create: vi.fn().mockReturnValue({}) },
   };
 });
 
 const providerError = "No API key found for google.";
 
-function makeContext(): ExtensionToolContext {
+function makeContext(branch: SessionEntry[] = []): ExtensionToolContext {
   return {
     cwd: "/tmp",
     model: undefined,
     modelRegistry: { getAvailable: vi.fn().mockReturnValue([]) },
+    sessionManager: {
+      getBranch: vi.fn().mockReturnValue(branch),
+    },
     ui: {
       theme: { fg: vi.fn((_color, text: string) => text) },
       setWorkingIndicator: vi.fn(),
@@ -62,12 +79,88 @@ async function makeFailedManager(ctx: ExtensionContext): Promise<SubagentInstanc
 }
 
 describe("subagent tool", () => {
+  const tempDirs: string[] = [];
+
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("document broken follow-up on a subagent persisted in the resumed session branch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
+    tempDirs.push(dir);
+    const sessionFile = join(dir, "subagent-1.jsonl");
+    writeFileSync(sessionFile, '{"type":"session","version":3,"id":"s1","cwd":"/tmp"}\n');
+
+    const persistedEntry = {
+      type: "message",
+      id: "e1",
+      parentId: null,
+      timestamp: "2026-01-01T00:00:00.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "tc-1",
+        toolName: "subagent",
+        content: [{ type: "text", text: 'Subagent "developer" with id 1 completed.' }],
+        isError: false,
+        timestamp: 1000,
+        details: {
+          status: "done",
+          result: { status: "completed", message: "initial answer", steered: false },
+          id: "1",
+          prompt: "initial task",
+          description: "Initial task",
+          config: makeAgentConfig({
+            template: makeAgentTemplate({ name: "developer" }),
+            includedTools: ["read", "bash"],
+          }),
+          sessionFile,
+          startedAt: 100,
+          doneAt: 200,
+          duration: 100,
+          turns: 1,
+          usage: undefined,
+          cost: 0.01,
+        },
+      },
+    } as unknown as SessionEntry;
+
+    const reopenedSession = Object.assign(
+      new ScriptedSessionBuilder().complete("resumed answer").build(),
+      { sessionFile },
+    );
+    const openedSessionManager = { appendCustomEntry: vi.fn() };
+    vi.mocked(SessionManager.open).mockReturnValue(openedSessionManager as never);
+    vi.mocked(createAgentSession).mockResolvedValue({ session: reopenedSession } as never);
+
+    const ctx = makeContext([persistedEntry]);
+    const tool = createSubagentTool({
+      pi: { getActiveTools: vi.fn().mockReturnValue(["read", "bash"]) } as unknown as ExtensionAPI,
+      instanceManager: new SubagentInstancesManager(1),
+      templatesManager: new SubagentTemplatesManager(ctx.cwd),
+    });
+
+    const execution = tool.execute(
+      "tc-2",
+      {
+        id: "1",
+        name: "developer",
+        description: "Continue task",
+        prompt: "follow-up task",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    // Broken: followUp checks only the in-memory store and rejects subagents from resumed sessions
+    await expect(execution).rejects.toThrow("Unknown subagent instance with id 1.");
   });
 
   it("fails a follow-up tool call when provider returns an error", async () => {
