@@ -96,10 +96,10 @@ describe("pi-subagents session lifecycle", () => {
     vi.clearAllMocks();
     const agentDir = mkdtempSync(join(tmpdir(), "pi-subagents-agent-"));
     tempDirs.push(agentDir);
-    mkdirSync(join(agentDir, "subagents"), { recursive: true });
+    mkdirSync(join(agentDir, "agents"), { recursive: true });
     writeFileSync(
-      join(agentDir, "subagents", "developer.md"),
-      "---\ndescription: Implements code\n---\nWrite clean code.\n",
+      join(agentDir, "agents", "developer.md"),
+      "---\nname: developer\ndescription: Implements code\n---\nWrite clean code.\n",
     );
     vi.mocked(getAgentDir).mockReturnValue(agentDir);
   });
@@ -255,5 +255,83 @@ describe("pi-subagents session lifecycle", () => {
       branchedCtx,
     );
     expect(spawnedOnBranch.details.id).toBe("2");
+  });
+
+  it("resumes a pre-change persisted subagent config with includedSkills and missing depth", async () => {
+    const file1 = createSessionFile("subagent-legacy.jsonl");
+    const legacyEntry = {
+      type: "message",
+      id: "entry-legacy",
+      parentId: null,
+      timestamp: "2026-01-01T00:00:00.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "tc-legacy",
+        toolName: "subagent",
+        content: [{ type: "text", text: 'Subagent "developer" with id 1 completed.' }],
+        isError: false,
+        timestamp: 1000,
+        details: {
+          status: "done",
+          result: { status: "completed", message: "done", steered: false },
+          id: "1",
+          prompt: "initial",
+          description: "Initial",
+          config: {
+            model: undefined,
+            thinkingLevel: "high",
+            graceTurns: 5,
+            includedTools: ["read"],
+            includedSubagents: [],
+            template: {
+              name: "developer",
+              description: "Implements code",
+              instructions: "Write clean code.",
+              source: "global",
+              includedTools: ["read"],
+              includedSkills: ["tdd"],
+              includedSubagents: undefined,
+              thinkingLevel: "high",
+              maxTurns: 10,
+              graceTurns: 5,
+              model: undefined,
+              enabled: true,
+              filePath: undefined,
+            },
+          },
+          sessionFile: file1,
+          startedAt: 100,
+          doneAt: 200,
+          duration: 100,
+          turns: 1,
+          usage: undefined,
+          cost: 0.01,
+        },
+      },
+    } as unknown as SessionEntry;
+
+    const reopenedSession = Object.assign(
+      new ScriptedSessionBuilder().complete("resumed legacy").build(),
+      { sessionFile: file1 },
+    );
+    vi.mocked(SessionManager.open).mockReturnValue({ appendCustomEntry: vi.fn() } as never);
+    vi.mocked(createAgentSession).mockResolvedValue({ session: reopenedSession } as never);
+
+    const ctx = makeCtx([legacyEntry]);
+    const { tool, handlers } = await startExtension();
+    await handlers.get("session_start")?.({ type: "session_start", reason: "resume" }, ctx);
+
+    const result = await tool.execute(
+      "tc-follow-legacy",
+      { id: "1", name: "developer", description: "Continue legacy", prompt: "keep going" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(result.details.config.depth).toBe(1);
+    expect(result.details.config.template.skills).toEqual(["tdd"]);
+    expect(result.details.config.template.effort).toBe("high");
+    expect(result.details.config.includedTools).toEqual(["read"]);
   });
 });

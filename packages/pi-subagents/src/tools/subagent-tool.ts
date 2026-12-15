@@ -2,6 +2,7 @@ import type { TextContent } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Component, Text } from "@earendil-works/pi-tui";
 import type { DoneSubagent } from "../domain/instance/done-subagent.js";
+import { readSubagentConfig } from "../domain/subagent-config.js";
 import type { SubagentInstancesManager } from "../domain/subagent-instances-manager.js";
 import type { SubagentTemplatesManager } from "../domain/subagent-templates-manager.js";
 import type { SubagentSessionEntry } from "../domain/types.js";
@@ -27,7 +28,7 @@ export function createSubagentTool(deps: SubagentToolDeps) {
       "Use subagent tool to delegate self-contained tasks that don't require back-and-forth.",
       "If asked to spawn multiple subagents, spawn all of them in the same turn, as they will block next turn until done.",
       "You can follow-up on subagent that finished by calling subagent tool again, but this time with returned id and follow-up prompt.",
-      "If user ask you to build/modify subagent, you can find definitions in `~/.pi/agent/subagents` and `.pi/subagents`.",
+      "If user ask you to build/modify subagent, you can find definitions in `~/.pi/agent/agents` and `.pi/agents`.",
     ],
     parameters: SubagentToolParams,
     executionMode: "parallel",
@@ -61,12 +62,15 @@ export function createSubagentTool(deps: SubagentToolDeps) {
             `Subagent ${params.name} is not defined. Available subagents: ${availableSubagents}.`,
           );
         }
+        const parentDepth = readSubagentConfig(ctx)?.depth ?? 0;
         promise = instanceManager.spawn({
           id: generatedId,
           ctx,
           template,
           prompt: params.prompt,
           description: params.description,
+          parentThinkingLevel: pi.getThinkingLevel(),
+          parentDepth,
           availableTools,
           signal,
           onUpdate: (instance) => {

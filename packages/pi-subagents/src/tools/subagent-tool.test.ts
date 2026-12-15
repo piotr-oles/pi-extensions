@@ -16,6 +16,7 @@ import {
 import { ProcessTerminal, sliceByColumn, TuiMainScreen } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
 import { SubagentInstancesManager } from "../domain/subagent-instances-manager.js";
 import { SubagentTemplatesManager } from "../domain/subagent-templates-manager.js";
 import { ScriptedSessionBuilder } from "../test-helpers/scripted-session-builder.js";
@@ -50,6 +51,7 @@ function makeContext(branch: SessionEntry[] = []): ExtensionToolContext {
     modelRegistry: { getAvailable: vi.fn().mockReturnValue([]) },
     sessionManager: {
       getBranch: vi.fn().mockReturnValue(branch),
+      getEntries: vi.fn().mockReturnValue(branch),
     },
     ui: {
       theme: { fg: vi.fn((_color, text: string) => text) },
@@ -143,7 +145,10 @@ describe("subagent tool", () => {
     const instanceManager = new SubagentInstancesManager(1);
     instanceManager.restore(ctx.sessionManager.getBranch());
     const tool = createSubagentTool({
-      pi: { getActiveTools: vi.fn().mockReturnValue(["read", "bash"]) } as unknown as ExtensionAPI,
+      pi: {
+        getActiveTools: vi.fn().mockReturnValue(["read", "bash"]),
+        getThinkingLevel: vi.fn().mockReturnValue("medium"),
+      } as unknown as ExtensionAPI,
       instanceManager,
       templatesManager: new SubagentTemplatesManager(ctx.cwd),
     });
@@ -176,10 +181,58 @@ describe("subagent tool", () => {
     });
   });
 
+  it("forwards parent thinking level and nesting depth on spawn", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-subagents-depth-"));
+    tempDirs.push(dir);
+    const parentEntry = {
+      type: "custom",
+      customType: SUBAGENT_INIT_ENTRY_TYPE,
+      data: {
+        config: makeAgentConfig({ depth: 2 }),
+      },
+    } as unknown as SessionEntry;
+    const ctx = makeContext([parentEntry]);
+    const session = new ScriptedSessionBuilder().complete("done").build();
+    vi.mocked(createAgentSession).mockResolvedValue({ session } as never);
+
+    const templatesManager = new SubagentTemplatesManager(dir);
+    const template = makeAgentTemplate({
+      name: "worker",
+      tools: { kind: "allowlist", tools: ["read"], subagents: { kind: "all" } },
+      effort: undefined,
+    });
+    vi.spyOn(templatesManager, "getTemplate").mockReturnValue(template);
+
+    const tool = createSubagentTool({
+      pi: {
+        getActiveTools: vi.fn().mockReturnValue(["read", "subagent"]),
+        getThinkingLevel: vi.fn().mockReturnValue("high"),
+      } as unknown as ExtensionAPI,
+      instanceManager: new SubagentInstancesManager(1),
+      templatesManager,
+    });
+
+    const result = await tool.execute(
+      "tc-depth",
+      { name: "worker", description: "Nested work", prompt: "do work" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(result.details.config.thinkingLevel).toBe("high");
+    expect(result.details.config.depth).toBe(3);
+    expect(result.details.config.includedTools).toEqual(["read"]);
+    expect(result.details.config.includedSubagents).toEqual([]);
+  });
+
   it("fails a follow-up tool call when provider returns an error", async () => {
     const ctx = makeContext();
     const instanceManager = await makeFailedManager(ctx);
-    const pi = { getActiveTools: vi.fn().mockReturnValue([]) } as unknown as ExtensionAPI;
+    const pi = {
+      getActiveTools: vi.fn().mockReturnValue([]),
+      getThinkingLevel: vi.fn().mockReturnValue("medium"),
+    } as unknown as ExtensionAPI;
     const tool = createSubagentTool({
       pi,
       instanceManager,
@@ -205,7 +258,10 @@ describe("subagent tool", () => {
   it("restores the working indicator when subagent startup fails", async () => {
     const ctx = makeContext();
     const tool = createSubagentTool({
-      pi: { getActiveTools: vi.fn().mockReturnValue([]) } as unknown as ExtensionAPI,
+      pi: {
+        getActiveTools: vi.fn().mockReturnValue([]),
+        getThinkingLevel: vi.fn().mockReturnValue("medium"),
+      } as unknown as ExtensionAPI,
       instanceManager: new SubagentInstancesManager(1),
       templatesManager: new SubagentTemplatesManager(ctx.cwd),
     });
@@ -288,7 +344,7 @@ describe("subagent tool", () => {
     card.updateResult({ content: [], details: makeDone().toEntry(), isError: false });
 
     const summary = card.render(10).find((line) => stripAnsi(line).trimStart().startsWith("✓"))!;
-    expect(stripAnsi(summary)).toMatch(/^ ✓ 0 · \d  $/);
+    expect(stripAnsi(summary)).toMatch(/^ ✓ 0 · \d {2}$/);
     expect(colorAt(summary, 9, "background")).toBe(colorAt(summary, 1, "background"));
   });
 

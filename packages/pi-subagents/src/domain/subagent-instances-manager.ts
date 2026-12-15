@@ -14,7 +14,12 @@ import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
 import type { DoneSubagent, DoneSubagentSessionEntry } from "./instance/done-subagent.js";
 import { PersistedSubagent } from "./instance/persisted-subagent.js";
 import { QueuedSubagent } from "./instance/queued-subagent.js";
-import type { SubagentConfig, SubagentEntry } from "./subagent-config.js";
+import {
+  MAX_SUBAGENT_DEPTH,
+  normalizeSubagentConfig,
+  type SubagentConfig,
+  type SubagentEntry,
+} from "./subagent-config.js";
 import { buildModelKey, findModel } from "./subagent-model.js";
 import { SubagentResourceLoader } from "./subagent-resource-loader.js";
 import { SubagentStore } from "./subagent-store.js";
@@ -33,6 +38,8 @@ interface SpawnParams {
   description: string;
   model?: string;
   thinkingLevel?: ThinkingLevel;
+  parentThinkingLevel?: ThinkingLevel;
+  parentDepth?: number;
   maxTurns?: number;
   graceTurns?: number;
   availableTools: string[];
@@ -99,6 +106,8 @@ export class SubagentInstancesManager {
     description,
     model,
     thinkingLevel,
+    parentThinkingLevel,
+    parentDepth,
     maxTurns,
     graceTurns,
     availableTools,
@@ -109,16 +118,23 @@ export class SubagentInstancesManager {
       throw new Error(`Subagent with id "${id}" already exists.`);
     }
 
+    const childDepth = (parentDepth ?? 0) + 1;
+    const { includedTools, includedSubagents } = this.resolveToolsAndSubagents(
+      template,
+      availableTools,
+      childDepth,
+    );
     const resolvedModel = findModel(ctx.modelRegistry, model ?? template.model) ?? ctx.model;
-    const includedTools = this.resolveIncludedTools(template, availableTools);
     const config: SubagentConfig = {
-      template: template,
+      template,
       model: resolvedModel ? buildModelKey(resolvedModel.provider, resolvedModel.id) : undefined,
-      thinkingLevel: thinkingLevel ?? template.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
+      thinkingLevel:
+        thinkingLevel ?? template.effort ?? parentThinkingLevel ?? DEFAULT_THINKING_LEVEL,
       maxTurns: maxTurns ?? template.maxTurns,
       graceTurns: graceTurns ?? template.graceTurns ?? DEFAULT_GRACE_TURNS,
-      includedTools: includedTools,
-      includedSubagents: template.includedSubagents ?? [],
+      depth: childDepth,
+      includedTools,
+      includedSubagents,
     };
     const session = await this.createSession(ctx.cwd, config, resolvedModel);
     const queued = new QueuedSubagent({
@@ -233,13 +249,59 @@ export class SubagentInstancesManager {
     });
   }
 
-  private resolveIncludedTools(template: SubagentTemplate, availableTools: string[]): string[] {
-    const canSpawn = (template.includedSubagents?.length ?? 0) > 0;
-    const allowedTools = new Set(template.includedTools ?? availableTools);
-    if (!canSpawn) {
-      allowedTools.delete("subagent");
+  private resolveToolsAndSubagents(
+    template: SubagentTemplate,
+    availableTools: string[],
+    childDepth: number,
+  ): { includedTools: string[]; includedSubagents: string[] | null } {
+    const denied = new Set((template.disallowedTools ?? []).map((t) => t.toLowerCase()));
+    const pool = availableTools.filter((t) => !denied.has(t.toLowerCase()));
+
+    if (template.tools.kind === "inherit") {
+      return {
+        includedTools: pool.filter((t) => t.toLowerCase() !== "subagent"),
+        includedSubagents: [],
+      };
     }
-    return availableTools.filter((t) => allowedTools.has(t));
+
+    const { tools: nonSubagentTools, subagents } = template.tools;
+    const requestedTools = [
+      ...nonSubagentTools,
+      ...(subagents.kind !== "none" ? ["subagent"] : []),
+    ];
+
+    if (requestedTools.length === 0) {
+      return {
+        includedTools: [],
+        includedSubagents: [],
+      };
+    }
+
+    const allowed = new Set(requestedTools.map((t) => t.toLowerCase()));
+    const matched = pool.filter((t) => allowed.has(t.toLowerCase()));
+    if (matched.length === 0) {
+      throw new Error(
+        `Subagent "${template.name}" specifies tools [${requestedTools.join(", ")}], none of which match any active tool.`,
+      );
+    }
+
+    const canSpawn =
+      subagents.kind !== "none" &&
+      !denied.has("subagent") &&
+      childDepth < MAX_SUBAGENT_DEPTH &&
+      matched.some((t) => t.toLowerCase() === "subagent");
+
+    if (!canSpawn) {
+      return {
+        includedTools: matched.filter((t) => t.toLowerCase() !== "subagent"),
+        includedSubagents: [],
+      };
+    }
+
+    return {
+      includedTools: matched,
+      includedSubagents: subagents.kind === "all" ? null : [...subagents.names],
+    };
   }
 
   private resolveSessionsDir(cwd: string): string {
@@ -305,13 +367,18 @@ function readPersistedSubagents(
       entry.type === "message" &&
       entry.message.role === "toolResult" &&
       entry.message.toolName === "subagent" &&
-      !entry.message.isError &&
-      isDoneSubagentSessionEntry(entry.message.details)
+      !entry.message.isError
     ) {
-      persisted.push({
-        toolCallId: entry.message.toolCallId,
-        details: entry.message.details,
-      });
+      const details: unknown = entry.message.details;
+      if (isDoneSubagentSessionEntry(details)) {
+        const normalizedConfig = normalizeSubagentConfig(details.config);
+        if (normalizedConfig) {
+          persisted.push({
+            toolCallId: entry.message.toolCallId,
+            details: { ...details, config: normalizedConfig },
+          });
+        }
+      }
     }
   }
   return persisted;

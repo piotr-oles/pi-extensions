@@ -19,11 +19,10 @@ export class SubagentResourceLoader extends DefaultResourceLoader {
 
   override getSkills() {
     const { skills, diagnostics } = super.getSkills();
-    if (this.config.template.includedSkills) {
-      const includedSkill = new Set(
-        this.config.template.includedSkills.map((s) => s.toLowerCase()),
-      );
-      const filteredSkills = skills.filter((skill) => includedSkill.has(skill.name.toLowerCase()));
+    const templateSkills = this.config.template.skills;
+    if (templateSkills !== undefined) {
+      const allowedSkills = new Set(templateSkills.map((s) => s.toLowerCase()));
+      const filteredSkills = skills.filter((skill) => allowedSkills.has(skill.name.toLowerCase()));
       return { skills: filteredSkills, diagnostics };
     }
     return { skills, diagnostics };

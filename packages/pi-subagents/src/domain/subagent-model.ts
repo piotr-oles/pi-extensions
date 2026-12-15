@@ -9,7 +9,7 @@ export function findModel(
   registry: ModelRegistry,
   name: string | undefined,
 ): Model<Api> | undefined {
-  if (!name) {
+  if (!name || name.trim().toLowerCase() === "inherit") {
     return undefined;
   }
   const models = registry.getAvailable();
@@ -18,7 +18,10 @@ export function findModel(
   }
 
   const exact = models.find(
-    (model) => buildModelKey(model.provider, model.id) === name || model.id === name,
+    (model) =>
+      buildModelKey(model.provider, model.id) === name ||
+      `${model.provider}/${model.id}` === name ||
+      model.id === name,
   );
   if (exact) {
     return exact;
