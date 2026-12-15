@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
@@ -921,6 +922,22 @@ describe("AgentInstancesManager", () => {
   });
 
   describe("resuming persisted subagents", () => {
+    const tempDirs: string[] = [];
+
+    afterEach(() => {
+      for (const dir of tempDirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function createTempSessionFile(name = "subagent.jsonl"): string {
+      const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
+      tempDirs.push(dir);
+      const file = join(dir, name);
+      writeFileSync(file, '{"type":"session","version":3,"id":"s1","cwd":"/tmp"}\n');
+      return file;
+    }
+
     it("throws when the persisted session file no longer exists on disk", async () => {
       const missingFile = join(tmpdir(), "pi-subagents-missing-file-does-not-exist.jsonl");
       const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
@@ -942,6 +959,42 @@ describe("AgentInstancesManager", () => {
         `Cannot resume subagent with id 1: session file not found (${missingFile}).`,
       );
       expect(SessionManager.open).not.toHaveBeenCalled();
+    });
+
+    it("document broken concurrent follow-up while the persisted session is still reopening", async () => {
+      const sessionFile = createTempSessionFile();
+      const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
+      let resolveOpen!: (value: unknown) => void;
+      vi.mocked(createAgentSession).mockReturnValue(
+        new Promise((res) => {
+          resolveOpen = res;
+        }) as never,
+      );
+      const resumedCtx = makeMockCtx([makePersistedSubagentEntry({ id: "1", sessionFile })]);
+
+      const first = manager.followUp({
+        id: "1",
+        ctx: resumedCtx,
+        prompt: "first",
+        description: "First",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      const second = manager.followUp({
+        id: "1",
+        ctx: resumedCtx,
+        prompt: "second",
+        description: "Second",
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+      resolveOpen({ session: completingSession });
+
+      await expect(first).resolves.toMatchObject({ status: "done", prompt: "first" });
+      // Broken: both concurrent followUp calls open the same persisted session file simultaneously
+      await expect(second).resolves.toMatchObject({ status: "done", prompt: "second" });
+      expect(SessionManager.open).toHaveBeenCalledTimes(2);
     });
   });
 });
