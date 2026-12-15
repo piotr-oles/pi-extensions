@@ -89,15 +89,12 @@ function makeUsage(overrides: Partial<Usage> = {}): Usage {
   };
 }
 
-function makeMockCtx(branch: unknown[] = []): ExtensionContext {
+function makeMockCtx(): ExtensionContext {
   return {
     cwd: "/tmp",
     model: undefined,
     modelRegistry: {
       getAvailable: vi.fn().mockReturnValue([]),
-    },
-    sessionManager: {
-      getBranch: vi.fn().mockReturnValue(branch),
     },
   } as unknown as ExtensionContext;
 }
@@ -942,14 +939,12 @@ describe("AgentInstancesManager", () => {
       const missingFile = join(tmpdir(), "pi-subagents-missing-file-does-not-exist.jsonl");
       const completingSession = makeMockSession({ promptImpl: () => Promise.resolve() });
       vi.mocked(createAgentSession).mockResolvedValue({ session: completingSession } as never);
-      const resumedCtx = makeMockCtx([
-        makePersistedSubagentEntry({ id: "1", sessionFile: missingFile }),
-      ]);
+      manager.restore([makePersistedSubagentEntry({ id: "1", sessionFile: missingFile })]);
 
       await expect(
         manager.followUp({
           id: "1",
-          ctx: resumedCtx,
+          ctx,
           prompt: "continue",
           description: "Continue",
           signal: undefined,
@@ -970,11 +965,11 @@ describe("AgentInstancesManager", () => {
           resolveOpen = res;
         }) as never,
       );
-      const resumedCtx = makeMockCtx([makePersistedSubagentEntry({ id: "1", sessionFile })]);
+      manager.restore([makePersistedSubagentEntry({ id: "1", sessionFile })]);
 
       const first = manager.followUp({
         id: "1",
-        ctx: resumedCtx,
+        ctx,
         prompt: "first",
         description: "First",
         signal: undefined,
@@ -982,7 +977,7 @@ describe("AgentInstancesManager", () => {
       });
       const second = manager.followUp({
         id: "1",
-        ctx: resumedCtx,
+        ctx,
         prompt: "second",
         description: "Second",
         signal: undefined,

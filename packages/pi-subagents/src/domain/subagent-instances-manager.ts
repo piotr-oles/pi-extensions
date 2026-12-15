@@ -57,6 +57,7 @@ export interface SubagentInstancesManagerOptions {
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
   private nextId = 1;
+  private readonly persisted = new Map<SubagentId, DoneSubagentSessionEntry>();
   private readonly opening = new Set<SubagentId>();
   private readonly store: SubagentStore;
   private readonly usageForwarder: SubagentUsageForwarder | undefined;
@@ -68,11 +69,11 @@ export class SubagentInstancesManager {
 
   restore(entries: readonly SessionEntry[]): void {
     this.ids.clear();
+    this.persisted.clear();
     this.nextId = 1;
-    const branchSessionFiles = new Map<SubagentId, string | undefined>();
     for (const { toolCallId, details } of readPersistedSubagents(entries)) {
       this.ids.set(toolCallId, details.id);
-      branchSessionFiles.set(details.id, details.sessionFile);
+      this.persisted.set(details.id, details);
       const numericId = Number.parseInt(details.id, 10);
       if (String(numericId) === details.id && numericId >= this.nextId) {
         this.nextId = numericId + 1;
@@ -80,8 +81,8 @@ export class SubagentInstancesManager {
     }
     this.store.pruneDone(
       (done) =>
-        branchSessionFiles.has(done.id) &&
-        branchSessionFiles.get(done.id) === done.session.sessionFile,
+        this.persisted.has(done.id) &&
+        this.persisted.get(done.id)?.sessionFile === done.session.sessionFile,
     );
   }
 
@@ -109,7 +110,7 @@ export class SubagentInstancesManager {
     signal,
     onUpdate,
   }: SpawnParams): Promise<DoneSubagent> {
-    if (this.store.has(id)) {
+    if (this.store.has(id) || this.persisted.has(id) || this.opening.has(id)) {
       throw new Error(`Subagent with id "${id}" already exists.`);
     }
 
@@ -164,7 +165,7 @@ export class SubagentInstancesManager {
       return this.enqueueSubagent(instance.followUp({ prompt, description }), signal, onUpdate);
     }
 
-    const persisted = findPersistedSubagent(ctx.sessionManager.getBranch(), id);
+    const persisted = this.persisted.get(id);
     if (!persisted) {
       throw new Error(`Unknown subagent instance with id ${id}.`);
     }
@@ -310,19 +311,6 @@ export class SubagentInstancesManager {
     this.usageForwarder?.attach(session, config.template.name);
     return session;
   }
-}
-
-function findPersistedSubagent(
-  entries: readonly SessionEntry[],
-  id: SubagentId,
-): DoneSubagentSessionEntry | undefined {
-  let match: DoneSubagentSessionEntry | undefined;
-  for (const { details } of readPersistedSubagents(entries)) {
-    if (details.id === id) {
-      match = details;
-    }
-  }
-  return match;
 }
 
 function readPersistedSubagents(

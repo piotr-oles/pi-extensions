@@ -140,9 +140,11 @@ describe("subagent tool", () => {
     vi.mocked(createAgentSession).mockResolvedValue({ session: reopenedSession } as never);
 
     const ctx = makeContext([persistedEntry]);
+    const instanceManager = new SubagentInstancesManager(1);
+    instanceManager.restore(ctx.sessionManager.getBranch());
     const tool = createSubagentTool({
       pi: { getActiveTools: vi.fn().mockReturnValue(["read", "bash"]) } as unknown as ExtensionAPI,
-      instanceManager: new SubagentInstancesManager(1),
+      instanceManager,
       templatesManager: new SubagentTemplatesManager(ctx.cwd),
     });
 
