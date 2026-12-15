@@ -4,7 +4,7 @@ import type { SubagentTemplate } from "../../domain/subagent-template.js";
 import { formatFilePath } from "../../format.js";
 
 const MAX_INSTRUCTION_LINES = 8;
-const KEY_COLUMN_WIDTH = 14;
+const KEY_COLUMN_WIDTH = 18;
 
 const THINKING_LEVEL_COLORS = {
   off: "thinkingOff",
@@ -51,10 +51,10 @@ export class SubagentTemplateDetailsComponent implements Component {
     this.container.addChild(new Text(this.theme.bold("Configuration"), 1, 0));
     this.container.addChild(new DetailsRow("Model", model, this.theme));
 
-    if (this.template.thinkingLevel !== undefined) {
-      const levelColor = THINKING_LEVEL_COLORS[this.template.thinkingLevel] ?? "thinkingMedium";
-      const levelStyled = this.theme.fg(levelColor, this.template.thinkingLevel);
-      this.container.addChild(new DetailsRow("Thinking", levelStyled, this.theme));
+    if (this.template.effort !== undefined) {
+      const levelColor = THINKING_LEVEL_COLORS[this.template.effort] ?? "thinkingMedium";
+      const levelStyled = this.theme.fg(levelColor, this.template.effort);
+      this.container.addChild(new DetailsRow("Effort", levelStyled, this.theme));
     }
 
     if (this.template.maxTurns !== undefined) {
@@ -69,16 +69,35 @@ export class SubagentTemplateDetailsComponent implements Component {
       );
     }
 
-    if (this.template.includedTools !== undefined) {
+    if (this.template.tools.kind === "allowlist") {
+      const toolNames = [
+        ...this.template.tools.tools,
+        ...(this.template.tools.subagents.kind !== "none" ? ["subagent"] : []),
+      ];
+      const toolsText = toolNames.length > 0 ? toolNames.join(", ") : "(none)";
+      this.container.addChild(new DetailsRow("Tools", toolsText, this.theme));
+    }
+
+    if (this.template.disallowedTools !== undefined && this.template.disallowedTools.length > 0) {
       this.container.addChild(
-        new DetailsRow("Included tools", this.template.includedTools.join(", "), this.theme),
+        new DetailsRow("Disallowed tools", this.template.disallowedTools.join(", "), this.theme),
       );
     }
 
-    if (this.template.includedSkills !== undefined) {
-      this.container.addChild(
-        new DetailsRow("Included skills", this.template.includedSkills.join(", "), this.theme),
-      );
+    if (this.template.tools.kind === "allowlist") {
+      if (this.template.tools.subagents.kind === "all") {
+        this.container.addChild(new DetailsRow("Subagents", "all", this.theme));
+      } else if (this.template.tools.subagents.kind === "only") {
+        this.container.addChild(
+          new DetailsRow("Subagents", this.template.tools.subagents.names.join(", "), this.theme),
+        );
+      }
+    }
+
+    if (this.template.skills !== undefined) {
+      const skillsText =
+        this.template.skills.length > 0 ? this.template.skills.join(", ") : "(none)";
+      this.container.addChild(new DetailsRow("Skills", skillsText, this.theme));
     }
 
     if (this.template.instructions.trim().length > 0) {

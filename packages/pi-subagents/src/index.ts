@@ -1,12 +1,18 @@
-import type { CustomEntry, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { showSubagentTemplatesMenu as showSubagentTemplates } from "./commands/subagent-templates-menu.js";
-import { SUBAGENT_INIT_ENTRY_TYPE } from "./constants.js";
-import type { SubagentConfig, SubagentEntry } from "./domain/subagent-config.js";
+import { readSubagentConfig, type SubagentConfig } from "./domain/subagent-config.js";
 import { SubagentInstancesManager } from "./domain/subagent-instances-manager.js";
 import { buildModelKey } from "./domain/subagent-model.js";
 import { SubagentTemplatesManager } from "./domain/subagent-templates-manager.js";
 import { SubagentUsageForwarder } from "./domain/subagent-usage-forwarder.js";
 import { getMaxConcurrent, registerFlags } from "./flags.js";
+import {
+  formatMigrationConfirmMessage,
+  formatMigrationSummary,
+  formatOutdatedWarning,
+  MIGRATE_COMMAND_NAME,
+  migrateOutdatedSubagents,
+} from "./migration.js";
 import { updateAgentSystemPropmt, updateSubagentSystemPrompt } from "./system-prompt.js";
 import { createSubagentTool } from "./tools/subagent-tool.js";
 
@@ -22,18 +28,64 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
 
   pi.registerTool(createSubagentTool({ pi, instanceManager, templatesManager }));
 
+  let migrateCommandRegistered = false;
+  const ensureMigrateCommandRegistered = () => {
+    if (migrateCommandRegistered) {
+      return;
+    }
+    migrateCommandRegistered = true;
+    pi.registerCommand(MIGRATE_COMMAND_NAME, {
+      description: "Migrate outdated subagent definitions to the new agents/ format",
+      handler: async (_args, ctx) => {
+        await templatesManager.reload(ctx.cwd);
+        const outdated = templatesManager.listOutdated();
+        if (outdated.length === 0) {
+          ctx.ui.notify("No outdated subagents found.", "info");
+          return;
+        }
+        const confirmed = await ctx.ui.confirm(
+          "Migrate outdated subagents?",
+          formatMigrationConfirmMessage(outdated),
+        );
+        if (!confirmed) {
+          ctx.ui.notify("Migration cancelled.", "info");
+          return;
+        }
+        const report = await migrateOutdatedSubagents(outdated);
+        await templatesManager.reload(ctx.cwd);
+        ctx.ui.notify(
+          formatMigrationSummary(report),
+          report.skipped.length > 0 ? "warning" : "info",
+        );
+      },
+    });
+  };
+
   pi.registerCommand("subagent:templates", {
     description: "List available subagent templates",
     handler: async (_args, ctx) => {
-      await showSubagentTemplates(ctx, templatesManager);
+      await showSubagentTemplates(ctx, templatesManager, ensureMigrateCommandRegistered);
     },
   });
+
+  if (templatesManager.listOutdated().length > 0) {
+    ensureMigrateCommandRegistered();
+  }
 
   pi.on("session_start", async (_event, ctx) => {
     instanceManager.restore(ctx.sessionManager.getBranch());
     const config = readSubagentConfig(ctx);
     if (config) {
       await applySubagentConfig(pi, ctx, templatesManager, config);
+      return;
+    }
+    await templatesManager.reload(ctx.cwd);
+    const outdated = templatesManager.listOutdated();
+    if (outdated.length > 0) {
+      ensureMigrateCommandRegistered();
+      if (ctx.hasUI) {
+        ctx.ui.notify(formatOutdatedWarning(outdated), "warning");
+      }
     }
   });
 
@@ -46,7 +98,7 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    await templatesManager.reload();
+    await templatesManager.reload(ctx.cwd);
 
     const config = readSubagentConfig(ctx);
 
@@ -70,15 +122,6 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
       systemPrompt: updateAgentSystemPropmt(event.systemPrompt, enabledTemplates),
     };
   });
-}
-
-function readSubagentConfig(ctx: ExtensionContext): SubagentConfig | undefined {
-  const entries = ctx.sessionManager.getEntries();
-  const initEntry = entries.find(
-    (e): e is CustomEntry<SubagentEntry> =>
-      e.type === "custom" && e.customType === SUBAGENT_INIT_ENTRY_TYPE,
-  );
-  return initEntry?.data?.config;
 }
 
 async function applySubagentConfig(

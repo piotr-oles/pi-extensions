@@ -244,15 +244,18 @@ describe("AgentInstancesManager", () => {
       expect(instance?.config.includedTools).toContain("read");
     });
 
-    it("excludes subagent tool when includedSubagents not set", async () => {
+    it("excludes subagent tool when tools is omitted", async () => {
       spawn({ description: "d", prompt: "p", availableTools: ["bash", "subagent"] });
       await flushMicrotasks();
 
       expect(manager.listInstances()[0]?.config.includedTools).not.toContain("subagent");
+      expect(manager.listInstances()[0]?.config.includedSubagents).toEqual([]);
     });
 
-    it("restricts tools to includedTools whitelist", async () => {
-      const t = makeAgentTemplate({ includedTools: ["bash"] });
+    it("restricts tools to tools whitelist with case-insensitive matching", async () => {
+      const t = makeAgentTemplate({
+        tools: { kind: "allowlist", tools: ["BASH"], subagents: { kind: "none" } },
+      });
       manager.spawn({
         id: manager.id(`tc-${tcCounter++}`),
         ctx,
@@ -268,8 +271,90 @@ describe("AgentInstancesManager", () => {
       expect(manager.listInstances()[0]?.config.includedTools).toEqual(["bash"]);
     });
 
-    it("keeps subagent tool when includedSubagents is non-empty", async () => {
-      const t = makeAgentTemplate({ includedSubagents: ["explorer"] });
+    it("spawns with zero tools when tools is explicitly empty []", async () => {
+      const t = makeAgentTemplate({
+        tools: { kind: "allowlist", tools: [], subagents: { kind: "none" } },
+      });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "d",
+        prompt: "p",
+        availableTools: ["bash", "read"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual([]);
+    });
+
+    it("throws when explicit non-empty tools resolves to zero active tools", async () => {
+      const t = makeAgentTemplate({
+        name: "broken",
+        tools: { kind: "allowlist", tools: ["nonexistent"], subagents: { kind: "none" } },
+      });
+      await expect(
+        manager.spawn({
+          id: manager.id(`tc-${tcCounter++}`),
+          ctx,
+          template: t,
+          description: "d",
+          prompt: "p",
+          availableTools: ["bash", "read"],
+          signal: undefined,
+          onUpdate: () => {},
+        }),
+      ).rejects.toThrow(/none of which match any active tool/);
+    });
+
+    it("applies disallowedTools before tools and removes conflicts", async () => {
+      const t = makeAgentTemplate({
+        tools: { kind: "allowlist", tools: ["read", "bash", "edit"], subagents: { kind: "none" } },
+        disallowedTools: ["BASH"],
+      });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "d",
+        prompt: "p",
+        availableTools: ["read", "bash", "edit", "write"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual(["read", "edit"]);
+    });
+
+    it("applies disallowedTools when tools is omitted (excluding subagent too)", async () => {
+      const t = makeAgentTemplate({ disallowedTools: ["edit", "write"] });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "d",
+        prompt: "p",
+        availableTools: ["read", "edit", "write", "bash", "subagent"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual(["read", "bash"]);
+      expect(manager.listInstances()[0]?.config.includedSubagents).toEqual([]);
+    });
+
+    it("keeps subagent tool and allowlist when subagent(a, b) is in tools", async () => {
+      const t = makeAgentTemplate({
+        tools: {
+          kind: "allowlist",
+          tools: ["bash"],
+          subagents: { kind: "only", names: ["explorer", "reviewer"] },
+        },
+      });
       manager.spawn({
         id: manager.id(`tc-${tcCounter++}`),
         ctx,
@@ -282,24 +367,138 @@ describe("AgentInstancesManager", () => {
       });
       await flushMicrotasks();
 
-      expect(manager.listInstances()[0]?.config.includedTools).toContain("subagent");
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual(["bash", "subagent"]);
+      expect(manager.listInstances()[0]?.config.includedSubagents).toEqual([
+        "explorer",
+        "reviewer",
+      ]);
     });
 
-    it("config carries includedSubagents from template", async () => {
-      const t = makeAgentTemplate({ includedSubagents: ["reviewer"] });
+    it("sets includedSubagents to null when bare subagent is in tools", async () => {
+      const t = makeAgentTemplate({
+        tools: { kind: "allowlist", tools: ["read"], subagents: { kind: "all" } },
+      });
       manager.spawn({
         id: manager.id(`tc-${tcCounter++}`),
         ctx,
         template: t,
         description: "d",
         prompt: "p",
+        availableTools: ["read", "subagent"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual(["read", "subagent"]);
+      expect(manager.listInstances()[0]?.config.includedSubagents).toBeNull();
+    });
+
+    it("blocks spawning when subagent is in disallowedTools", async () => {
+      const t = makeAgentTemplate({
+        tools: {
+          kind: "allowlist",
+          tools: ["read"],
+          subagents: { kind: "only", names: ["explorer"] },
+        },
+        disallowedTools: ["subagent"],
+      });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "d",
+        prompt: "p",
+        availableTools: ["read", "subagent"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.includedTools).toEqual(["read"]);
+      expect(manager.listInstances()[0]?.config.includedSubagents).toEqual([]);
+    });
+
+    it("withholds subagent tool once nesting reaches max depth 3", async () => {
+      const t = makeAgentTemplate({
+        tools: { kind: "allowlist", tools: ["read"], subagents: { kind: "all" } },
+      });
+
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "depth-2",
+        prompt: "p",
+        parentDepth: 1,
+        availableTools: ["read", "subagent"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "depth-3",
+        prompt: "p",
+        parentDepth: 2,
+        availableTools: ["read", "subagent"],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      const depth2 = manager.listInstances().find((i) => i.description === "depth-2")!;
+      expect(depth2.config.depth).toBe(2);
+      expect(depth2.config.includedTools).toEqual(["read", "subagent"]);
+      expect(depth2.config.includedSubagents).toBeNull();
+
+      const depth3 = manager.listInstances().find((i) => i.description === "depth-3")!;
+      expect(depth3.config.depth).toBe(3);
+      expect(depth3.config.includedTools).toEqual(["read"]);
+      expect(depth3.config.includedSubagents).toEqual([]);
+    });
+
+    it("inherits parentThinkingLevel when template effort is omitted", async () => {
+      const t = makeAgentTemplate({ effort: undefined });
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx,
+        template: t,
+        description: "d",
+        prompt: "p",
+        parentThinkingLevel: "xhigh",
         availableTools: [],
         signal: undefined,
         onUpdate: () => {},
       });
       await flushMicrotasks();
 
-      expect(manager.listInstances()[0]?.config.includedSubagents).toEqual(["reviewer"]);
+      expect(manager.listInstances()[0]?.config.thinkingLevel).toBe("xhigh");
+    });
+
+    it("inherits ctx.model when model is 'inherit'", async () => {
+      const parentModel = { id: "claude-sonnet-4-5", name: "Sonnet", provider: "anthropic" };
+      const ctxWithModel = {
+        ...ctx,
+        model: parentModel,
+        modelRegistry: { getAvailable: vi.fn().mockReturnValue([parentModel]) },
+      } as unknown as ExtensionContext;
+
+      manager.spawn({
+        id: manager.id(`tc-${tcCounter++}`),
+        ctx: ctxWithModel,
+        template,
+        description: "d",
+        prompt: "p",
+        model: "inherit",
+        availableTools: [],
+        signal: undefined,
+        onUpdate: () => {},
+      });
+      await flushMicrotasks();
+
+      expect(manager.listInstances()[0]?.config.model).toBe("anthropic / claude-sonnet-4-5");
     });
 
     it("spawned instance config reflects model and maxTurns", async () => {

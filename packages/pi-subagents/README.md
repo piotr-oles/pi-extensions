@@ -14,20 +14,25 @@ Define agents as markdown files with YAML frontmatter. Two locations are support
 
 | Location | Scope |
 |---|---|
-| `~/.pi/agent/subagents/<name>.md` | Global — available in all projects |
-| `.pi/subagents/<name>.md` | Project — available in current project only |
+| `~/.pi/agent/agents/<file>.md` | Global — available in all projects |
+| `.pi/agents/<file>.md` | Project — available in current project only |
 
-A project template overrides a global template with the same name.
+A project template overrides a global template with the same frontmatter `name`. Files without a valid `name` and `description` are skipped (so documentation files such as `README.md` can live alongside templates).
 
-**Example** `.pi/subagents/coder.md`:
+**Example** `.pi/agents/coder.md`:
 
 ```markdown
 ---
+name: coder
 description: Specialist for writing and editing code
 model: anthropic/claude-opus-4-5
-thinking: low
-max_turns: 30
-included_tools: bash, read, edit, write
+effort: low
+maxTurns: 30
+tools:
+  - bash
+  - read
+  - edit
+  - write
 ---
 
 You are an expert software engineer. Focus only on the assigned task.
@@ -36,19 +41,22 @@ Write clean, well-tested code. Do not ask for clarification — make reasonable 
 
 **Frontmatter fields:**
 
-| Field | Type | Description |
-|---|---|---|
-| `description` | string | Short description shown in the UI. Defaults to the filename. |
-| `model` | string | Model to use (e.g. `anthropic/claude-haiku-4-5`). Inherits from parent session if omitted. |
-| `thinking` | string | Thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`. |
-| `max_turns` | number | Hard turn limit. When reached the agent is given grace turns to wrap up. |
-| `grace_turns` | number | Extra turns after `max_turns` before the agent is force-stopped. |
-| `enabled` | boolean | Set to `false` to disable this agent type without deleting the file. |
-| `included_tools` | string | Comma-separated list of tool names available to this agent. Omit to inherit all tools from the parent session. |
-| `included_skills` | string | Comma-separated list of skill names available to this agent. Omit to inherit all skills. |
-| `included_subagents` | string | Comma-separated list of subagent template names this agent may spawn. |
+| Field | Required | Type | Description |
+|---|---|---|---|
+| `name` | Yes | string | Unique identifier (max 256 chars, cannot start with `-` or contain `:`). |
+| `description` | Yes | string | Short description explaining when to delegate to this subagent. |
+| `model` | No | string | Model key/id (e.g. `anthropic/claude-haiku-4-5`) or `inherit`. Inherits parent model when omitted. |
+| `effort` | No | string | Reasoning effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Inherits parent thinking level when omitted. |
+| `maxTurns` | No | number | Hard turn limit. When reached, the subagent is steered to wrap up during grace turns. |
+| `graceTurns` | No | number | Extra turns after `maxTurns` before force-stopping (default: `5`). |
+| `tools` | No | array \| string | Allowed pi tool names (YAML array or CSV, case-insensitive). Omit to inherit all parent tools except `subagent`. Use `[]` for zero tools. Use `subagent(a, b)` to allow spawning specific subagents, or bare `subagent` for all enabled subagents. |
+| `disallowedTools` | No | array \| string | Tools to deny (YAML array or CSV, case-insensitive). Applied before `tools`. |
+| `skills` | No | array \| string | Skill names available to this subagent (YAML array or CSV). Omit to inherit all skills; use `[]` for no skills. |
+| `enabled` | No | boolean | Set to `false` to disable this template without deleting the file (default: `true`). |
 
-If no matching template is found the agent falls back to `general-purpose`, or a plain default if that is also absent.
+## Migration from legacy format
+
+If legacy files exist in `~/.pi/agent/subagents/` or `.pi/subagents/`, or if files in `agents/` still use deprecated frontmatter keys (`included_tools`, `included_skills`, `included_subagents`, `thinking`, `max_turns`, `grace_turns`), the extension warns at session start and registers `/migrate-pi-subagents` to migrate them automatically after confirmation.
 
 ## Tools
 
@@ -70,7 +78,7 @@ Blocks until the subagent completes and returns its result inline. To follow up 
 1. On `before_agent_start`, templates are reloaded from disk.
 2. When `subagent` is called, the extension resolves the template, builds an `AgentConfig`, and starts an isolated pi session.
 3. The subagent session inherits the parent's model registry and working directory but gets its own system prompt built from the template's instructions.
-4. The `subagent` tool is excluded from subagent sessions unless `included_subagents` is set — only then can a subagent spawn further subagents (limited to the listed templates).
+4. The `subagent` tool is excluded from subagent sessions unless `tools` includes `subagent` or `subagent(...)`. Nested spawning is capped at depth 3.
 5. A concurrency queue limits how many agents run simultaneously; excess agents are queued and started as slots free up.
 
 ## Flags

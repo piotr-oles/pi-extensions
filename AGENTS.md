@@ -32,31 +32,34 @@ Detects absolute cwd paths in `read`, `write`, `edit`, and `bash` tool calls. Ap
 Controlled by `pi-cwd` boolean flag (default: `true`).
 
 ### `pi-subagents` (`packages/pi-subagents`)
-Lets the agent spawn specialized subagents — each in its own isolated session with its own model, tools, skills, and instructions. Templates are markdown files with YAML frontmatter stored in `~/.pi/agents/subagents/<name>.md` (global) or `.pi/subagents/<name>.md` (project). A project template overrides a global one with the same name.
+Lets the agent spawn specialized subagents — each in its own isolated session with its own model, tools, skills, and instructions. Templates are markdown files with YAML frontmatter stored in `~/.pi/agent/agents/<file>.md` (global) or `.pi/agents/<file>.md` (project), aligned with Claude Code's camelCase frontmatter syntax while keeping pi-native semantics and tool names. A project template overrides a global one with the same frontmatter `name`. Files without a valid `name` and `description` are skipped.
 
 Exposes a single `subagent` tool:
 - **spawn**: call with `name`, `description`, `prompt` — blocks until the subagent finishes, returns its result
 - **follow-up**: call again with the same `id` from a previous result plus a new `prompt` to continue the session
 
-Subagents cannot spawn further subagents. Concurrency is capped at `pi-subagents-max-concurrent` (default: 4); excess agents queue and start as slots free.
+Subagents cannot spawn further subagents unless `tools` includes `subagent(a, b)` or bare `subagent` (capped at nesting depth 3). Concurrency is capped at `pi-subagents-max-concurrent` (default: 4); excess agents queue and start as slots free.
 
-Frontmatter fields: `description`, `model`, `thinking`, `max_turns`, `grace_turns`, `included_tools`, `included_skills`, `included_subagents`, `enabled`.
+Frontmatter fields: `name` (required), `description` (required), `model` (supports `inherit`), `effort` (`off|minimal|low|medium|high|xhigh|max`, inherits parent thinking level when omitted), `maxTurns`, `graceTurns`, `tools`, `disallowedTools`, `skills`, `enabled`.
 
-List fields (`included_tools`, `included_skills`, `included_subagents`) accept YAML array syntax (preferred) or CSV string (backward compat):
+List fields (`tools`, `disallowedTools`, `skills`) accept YAML array syntax (preferred) or CSV string:
 
 ```yaml
 # preferred — idiomatic YAML
-included_tools:
+tools:
   - edit
   - write
   - bash
+  - subagent(explorer, reviewer)
 
 # also accepted — flow array
-included_tools: [edit, write, bash]
+tools: [edit, write, bash]
 
-# also accepted — CSV string (legacy)
-included_tools: edit, write, bash
+# also accepted — CSV string
+tools: edit, write, bash, subagent(explorer, reviewer)
 ```
+
+Outdated files in legacy `subagents/` directories or files in `agents/` using deprecated frontmatter keys are skipped and flagged with a startup warning; `/migrate-pi-subagents` is registered only when outdated files are detected and migrates them programmatically after user confirmation.
 
 The `subagent:templates` command opens an interactive terminal menu listing all loaded templates with their source and model.
 
