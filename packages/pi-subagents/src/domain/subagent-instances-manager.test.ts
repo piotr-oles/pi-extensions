@@ -15,7 +15,10 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
   return {
     ...original,
     createAgentSession: vi.fn(),
-    SessionManager: { create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }) },
+    SessionManager: {
+      create: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+      open: vi.fn().mockReturnValue({ appendCustomEntry: vi.fn() }),
+    },
     SettingsManager: { create: vi.fn().mockReturnValue({}) },
     DefaultResourceLoader: vi
       .fn()
@@ -81,12 +84,15 @@ function makeUsage(overrides: Partial<Usage> = {}): Usage {
   };
 }
 
-function makeMockCtx(): ExtensionContext {
+function makeMockCtx(branch: unknown[] = []): ExtensionContext {
   return {
     cwd: "/tmp",
     model: undefined,
     modelRegistry: {
       getAvailable: vi.fn().mockReturnValue([]),
+    },
+    sessionManager: {
+      getBranch: vi.fn().mockReturnValue(branch),
     },
   } as unknown as ExtensionContext;
 }
@@ -616,6 +622,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id: "99",
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -635,6 +642,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id: queued2Id,
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -651,6 +659,7 @@ describe("AgentInstancesManager", () => {
       await expect(
         manager.followUp({
           id,
+          ctx,
           prompt: "p",
           description: "d",
           signal: undefined,
@@ -670,6 +679,7 @@ describe("AgentInstancesManager", () => {
 
       manager.followUp({
         id,
+        ctx,
         prompt: "follow",
         description: "d",
         signal: undefined,
@@ -692,6 +702,7 @@ describe("AgentInstancesManager", () => {
 
       const done = await manager.followUp({
         id,
+        ctx,
         prompt: "follow",
         description: "d",
         signal: undefined,
@@ -713,6 +724,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-prompt",
         description: "follow-desc",
         signal: undefined,
@@ -735,6 +747,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-1",
         description: "d",
         signal: undefined,
@@ -744,6 +757,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id,
+        ctx,
         prompt: "follow-2",
         description: "d",
         signal: undefined,
@@ -767,6 +781,7 @@ describe("AgentInstancesManager", () => {
     cost += 0.001;
     const followUp = await manager.followUp({
       id: first.id,
+      ctx,
       prompt: "follow-up",
       description: "Follow up",
       signal: undefined,
@@ -807,6 +822,7 @@ describe("AgentInstancesManager", () => {
 
       await manager.followUp({
         id: first.id,
+        ctx,
         prompt: "p2",
         description: "b",
         signal: undefined,

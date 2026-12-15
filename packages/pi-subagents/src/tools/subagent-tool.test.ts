@@ -92,7 +92,7 @@ describe("subagent tool", () => {
     }
   });
 
-  it("document broken follow-up on a subagent persisted in the resumed session branch", async () => {
+  it("follows up on a subagent persisted in the resumed session branch", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
     tempDirs.push(dir);
     const sessionFile = join(dir, "subagent-1.jsonl");
@@ -146,7 +146,7 @@ describe("subagent tool", () => {
       templatesManager: new SubagentTemplatesManager(ctx.cwd),
     });
 
-    const execution = tool.execute(
+    const result = await tool.execute(
       "tc-2",
       {
         id: "1",
@@ -159,8 +159,19 @@ describe("subagent tool", () => {
       ctx,
     );
 
-    // Broken: followUp checks only the in-memory store and rejects subagents from resumed sessions
-    await expect(execution).rejects.toThrow("Unknown subagent instance with id 1.");
+    expect(SessionManager.open).toHaveBeenCalledWith(sessionFile, expect.any(String));
+    expect(openedSessionManager.appendCustomEntry).not.toHaveBeenCalled();
+    expect(result.content).toEqual([
+      { type: "text", text: 'Subagent "developer" with id 1 completed.' },
+      { type: "text", text: "resumed answer" },
+    ]);
+    expect(result.details).toMatchObject({
+      status: "done",
+      id: "1",
+      sessionFile,
+      prompt: "follow-up task",
+      description: "Continue task",
+    });
   });
 
   it("fails a follow-up tool call when provider returns an error", async () => {

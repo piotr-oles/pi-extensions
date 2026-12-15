@@ -41,6 +41,7 @@ export function createSubagentTool(deps: SubagentToolDeps) {
       if (id) {
         promise = instanceManager.followUp({
           id,
+          ctx,
           prompt: params.prompt,
           description: params.description,
           signal,

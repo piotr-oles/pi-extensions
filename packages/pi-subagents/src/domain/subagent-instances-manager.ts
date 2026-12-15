@@ -6,11 +6,12 @@ import {
   createAgentSession,
   type ExtensionContext,
   getAgentDir,
+  type SessionEntry,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
-import type { DoneSubagent } from "./instance/done-subagent.js";
+import type { DoneSubagent, DoneSubagentSessionEntry } from "./instance/done-subagent.js";
 import { QueuedSubagent } from "./instance/queued-subagent.js";
 import type { SubagentConfig, SubagentEntry } from "./subagent-config.js";
 import { buildModelKey, findModel } from "./subagent-model.js";
@@ -39,6 +40,7 @@ interface SpawnParams {
 }
 interface FollowUpParams {
   id: SubagentId;
+  ctx: ExtensionContext;
   prompt: string;
   description: string;
   signal: AbortSignal | undefined;
@@ -122,21 +124,44 @@ export class SubagentInstancesManager {
 
   async followUp({
     id,
+    ctx,
     prompt,
     description,
     signal,
     onUpdate,
   }: FollowUpParams): Promise<DoneSubagent> {
     const instance = this.store.get(id);
-    if (!instance) {
-      throw new Error(`Unknown subagent instance with id ${id}.`);
-    } else if (instance.status !== "done") {
-      throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
+    let queued: QueuedSubagent;
+
+    if (instance) {
+      if (instance.status !== "done") {
+        throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
+      }
+      queued = instance.followUp({
+        prompt,
+        description,
+      });
+    } else {
+      const persisted = findPersistedSubagent(ctx.sessionManager.getBranch(), id);
+      if (!persisted?.sessionFile) {
+        throw new Error(`Unknown subagent instance with id ${id}.`);
+      }
+      const resolvedModel = findModel(ctx.modelRegistry, persisted.config.model) ?? ctx.model;
+      const session = await this.openSession(
+        ctx.cwd,
+        persisted.config,
+        resolvedModel,
+        persisted.sessionFile,
+      );
+      queued = new QueuedSubagent({
+        id,
+        prompt,
+        description,
+        config: persisted.config,
+        session,
+      });
     }
-    const queued = instance.followUp({
-      prompt,
-      description,
-    });
+
     onUpdate(queued);
 
     return new Promise((resolve) => {
@@ -209,6 +234,29 @@ export class SubagentInstancesManager {
     model: Model<Api> | undefined,
   ): Promise<AgentSession> {
     const sessionManager = SessionManager.create(cwd, this.resolveSessionsDir(cwd));
+    const session = await this.initAgentSession(cwd, config, model, sessionManager);
+    sessionManager.appendCustomEntry(SUBAGENT_INIT_ENTRY_TYPE, {
+      config,
+    } satisfies SubagentEntry);
+    return session;
+  }
+
+  private async openSession(
+    cwd: string,
+    config: SubagentConfig,
+    model: Model<Api> | undefined,
+    sessionFile: string,
+  ): Promise<AgentSession> {
+    const sessionManager = SessionManager.open(sessionFile, this.resolveSessionsDir(cwd));
+    return this.initAgentSession(cwd, config, model, sessionManager);
+  }
+
+  private async initAgentSession(
+    cwd: string,
+    config: SubagentConfig,
+    model: Model<Api> | undefined,
+    sessionManager: SessionManager,
+  ): Promise<AgentSession> {
     const resourceLoader = new SubagentResourceLoader(cwd, config);
     await resourceLoader.reload();
     const { session } = await createAgentSession({
@@ -220,10 +268,41 @@ export class SubagentInstancesManager {
       resourceLoader,
       thinkingLevel: config.thinkingLevel,
     });
-    sessionManager.appendCustomEntry(SUBAGENT_INIT_ENTRY_TYPE, {
-      config,
-    } satisfies SubagentEntry);
     this.usageForwarder?.attach(session, config.template.name);
     return session;
   }
+}
+
+function findPersistedSubagent(
+  entries: readonly SessionEntry[],
+  id: SubagentId,
+): DoneSubagentSessionEntry | undefined {
+  let match: DoneSubagentSessionEntry | undefined;
+  for (const entry of entries) {
+    if (
+      entry.type === "message" &&
+      entry.message.role === "toolResult" &&
+      entry.message.toolName === "subagent" &&
+      !entry.message.isError &&
+      isDoneSubagentSessionEntry(entry.message.details) &&
+      entry.message.details.id === id
+    ) {
+      match = entry.message.details;
+    }
+  }
+  return match;
+}
+
+function isDoneSubagentSessionEntry(value: unknown): value is DoneSubagentSessionEntry {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Partial<DoneSubagentSessionEntry>;
+  return (
+    candidate.status === "done" &&
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    typeof candidate.config === "object" &&
+    candidate.config !== null
+  );
 }
