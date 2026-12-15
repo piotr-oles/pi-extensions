@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -13,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
 import type { DoneSubagent, DoneSubagentSessionEntry } from "./instance/done-subagent.js";
+import { PersistedSubagent } from "./instance/persisted-subagent.js";
 import { QueuedSubagent } from "./instance/queued-subagent.js";
 import type { SubagentConfig, SubagentEntry } from "./subagent-config.js";
 import { buildModelKey, findModel } from "./subagent-model.js";
@@ -57,7 +57,6 @@ export interface SubagentInstancesManagerOptions {
 export class SubagentInstancesManager {
   private readonly ids = new Map<ToolCallId, SubagentId>();
   private nextId = 1;
-  private readonly persisted = new Map<SubagentId, DoneSubagentSessionEntry>();
   private readonly opening = new Set<SubagentId>();
   private readonly store: SubagentStore;
   private readonly usageForwarder: SubagentUsageForwarder | undefined;
@@ -69,21 +68,17 @@ export class SubagentInstancesManager {
 
   restore(entries: readonly SessionEntry[]): void {
     this.ids.clear();
-    this.persisted.clear();
     this.nextId = 1;
+    const persisted = new Map<SubagentId, PersistedSubagent>();
     for (const { toolCallId, details } of readPersistedSubagents(entries)) {
       this.ids.set(toolCallId, details.id);
-      this.persisted.set(details.id, details);
+      persisted.set(details.id, new PersistedSubagent(details));
       const numericId = Number.parseInt(details.id, 10);
       if (String(numericId) === details.id && numericId >= this.nextId) {
         this.nextId = numericId + 1;
       }
     }
-    this.store.pruneDone(
-      (done) =>
-        this.persisted.has(done.id) &&
-        this.persisted.get(done.id)?.sessionFile === done.session.sessionFile,
-    );
+    this.store.restore(Array.from(persisted.values()));
   }
 
   id(toolCallId: ToolCallId): SubagentId {
@@ -110,7 +105,7 @@ export class SubagentInstancesManager {
     signal,
     onUpdate,
   }: SpawnParams): Promise<DoneSubagent> {
-    if (this.store.has(id) || this.persisted.has(id) || this.opening.has(id)) {
+    if (this.store.has(id)) {
       throw new Error(`Subagent with id "${id}" already exists.`);
     }
 
@@ -157,44 +152,32 @@ export class SubagentInstancesManager {
       throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
     }
     const instance = this.store.get(id);
+    if (!instance) {
+      throw new Error(`Unknown subagent instance with id ${id}.`);
+    }
 
-    if (instance) {
-      if (instance.status !== "done") {
-        throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
-      }
+    if (instance.status === "done") {
       return this.enqueueSubagent(instance.followUp({ prompt, description }), signal, onUpdate);
     }
 
-    const persisted = this.persisted.get(id);
-    if (!persisted) {
-      throw new Error(`Unknown subagent instance with id ${id}.`);
-    }
-    if (!persisted.sessionFile || !existsSync(persisted.sessionFile)) {
-      throw new Error(
-        `Cannot resume subagent with id ${id}: session file not found (${persisted.sessionFile ?? "none"}).`,
-      );
+    if (instance.status === "persisted") {
+      this.opening.add(id);
+      try {
+        const queued = await instance.followUp({
+          prompt,
+          description,
+          openSession: (sessionFile, config) => {
+            const resolvedModel = findModel(ctx.modelRegistry, config.model) ?? ctx.model;
+            return this.openSession(ctx.cwd, config, resolvedModel, sessionFile);
+          },
+        });
+        return this.enqueueSubagent(queued, signal, onUpdate);
+      } finally {
+        this.opening.delete(id);
+      }
     }
 
-    this.opening.add(id);
-    try {
-      const resolvedModel = findModel(ctx.modelRegistry, persisted.config.model) ?? ctx.model;
-      const session = await this.openSession(
-        ctx.cwd,
-        persisted.config,
-        resolvedModel,
-        persisted.sessionFile,
-      );
-      const queued = new QueuedSubagent({
-        id,
-        prompt,
-        description,
-        config: persisted.config,
-        session,
-      });
-      return this.enqueueSubagent(queued, signal, onUpdate);
-    } finally {
-      this.opening.delete(id);
-    }
+    throw new Error(`Subagent with id ${id} is not done, can't follow-up yet.`);
   }
 
   async steer(id: string, message: string): Promise<void> {

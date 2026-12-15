@@ -1,6 +1,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { makeQueued, mockSession } from "../test-helpers.js";
+import { makeDone, makeQueued, mockSession } from "../test-helpers.js";
+import { PersistedSubagent } from "./instance/persisted-subagent.js";
 import { SubagentStore } from "./subagent-store.js";
 
 async function flushMicrotasks(): Promise<void> {
@@ -252,5 +253,59 @@ describe("SubagentStore", () => {
     const list = store.list();
     expect(list).toHaveLength(2);
     expect(list.map((i) => i.id).sort()).toEqual(["a", "b"]);
+  });
+
+  it("restore populates persisted instances, keeps matching done instances, and prunes abandoned ones", async () => {
+    const store = new SubagentStore({ maxConcurrent: 2 });
+    const sessionA = { ...mockSession, sessionFile: "/tmp/a.jsonl" } as unknown as AgentSession;
+    const sessionB = { ...mockSession, sessionFile: "/tmp/b.jsonl" } as unknown as AgentSession;
+    store.enqueue({
+      signal: undefined,
+      queued: makeQueued({ id: "1", session: sessionA }),
+      onUpdate: vi.fn(),
+      onDone: vi.fn(),
+    });
+    store.enqueue({
+      signal: undefined,
+      queued: makeQueued({ id: "2", session: sessionB }),
+      onUpdate: vi.fn(),
+      onDone: vi.fn(),
+    });
+    await flushMicrotasks();
+
+    store.restore([
+      new PersistedSubagent({ ...makeDone({ id: "1" }).toEntry(), sessionFile: "/tmp/a.jsonl" }),
+      new PersistedSubagent({ ...makeDone({ id: "3" }).toEntry(), sessionFile: "/tmp/c.jsonl" }),
+    ]);
+
+    expect(store.get("1")?.status).toBe("done");
+    expect(store.has("1", "persisted")).toBe(false);
+    expect(store.get("2")).toBeUndefined();
+    expect(store.get("3")?.status).toBe("persisted");
+    expect(store.has("3", "persisted")).toBe(true);
+    expect(
+      store
+        .list()
+        .map((i) => i.id)
+        .sort(),
+    ).toEqual(["1", "3"]);
+  });
+
+  it("enqueue replaces a persisted instance with the same id", () => {
+    const store = new SubagentStore({ maxConcurrent: 1 });
+    store.restore([
+      new PersistedSubagent({ ...makeDone({ id: "1" }).toEntry(), sessionFile: "/tmp/a.jsonl" }),
+    ]);
+
+    store.enqueue({
+      signal: undefined,
+      queued: makeQueued({ id: "1", session: makeBlockingSession() }),
+      onUpdate: vi.fn(),
+      onDone: vi.fn(),
+    });
+
+    expect(store.get("1")?.status).toBe("running");
+    expect(store.has("1", "persisted")).toBe(false);
+    expect(store.list()).toHaveLength(1);
   });
 });
