@@ -56,7 +56,7 @@ Write clean, well-tested code. Do not ask for clarification — make reasonable 
 
 ## Migration from legacy format
 
-If legacy files exist in `~/.pi/agent/subagents/` or `.pi/subagents/`, or if files in `agents/` still use deprecated frontmatter keys (`included_tools`, `included_skills`, `included_subagents`, `thinking`, `max_turns`, `grace_turns`), the extension warns at session start and registers `/migrate-pi-subagents` to migrate them interactively.
+If legacy files exist in `~/.pi/agent/subagents/` or `.pi/subagents/`, or if files in `agents/` still use deprecated frontmatter keys (`included_tools`, `included_skills`, `included_subagents`, `thinking`, `max_turns`, `grace_turns`), the extension warns at session start and registers `/migrate-pi-subagents` to migrate them automatically after confirmation.
 
 ## Tools
 

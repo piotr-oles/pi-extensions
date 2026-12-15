@@ -6,7 +6,13 @@ import { buildModelKey } from "./domain/subagent-model.js";
 import { SubagentTemplatesManager } from "./domain/subagent-templates-manager.js";
 import { SubagentUsageForwarder } from "./domain/subagent-usage-forwarder.js";
 import { getMaxConcurrent, registerFlags } from "./flags.js";
-import { buildMigrationPrompt, formatOutdatedWarning, MIGRATE_COMMAND_NAME } from "./migration.js";
+import {
+  formatMigrationConfirmMessage,
+  formatMigrationSummary,
+  formatOutdatedWarning,
+  MIGRATE_COMMAND_NAME,
+  migrateOutdatedSubagents,
+} from "./migration.js";
 import { updateAgentSystemPropmt, updateSubagentSystemPrompt } from "./system-prompt.js";
 import { createSubagentTool } from "./tools/subagent-tool.js";
 
@@ -37,12 +43,22 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
           ctx.ui.notify("No outdated subagents found.", "info");
           return;
         }
-        const prompt = buildMigrationPrompt(outdated);
-        if (ctx.isIdle()) {
-          pi.sendUserMessage(prompt);
-        } else {
-          pi.sendUserMessage(prompt, { deliverAs: "followUp" });
+        const confirmed = await ctx.ui.confirm(
+          "Migrate outdated subagents?",
+          formatMigrationConfirmMessage(outdated),
+        );
+        if (!confirmed) {
+          ctx.ui.notify("Migration cancelled.", "info");
+          return;
         }
+        const report = await migrateOutdatedSubagents(outdated, {
+          activeTools: pi.getActiveTools(),
+        });
+        await templatesManager.reload(ctx.cwd);
+        ctx.ui.notify(
+          formatMigrationSummary(report),
+          report.skipped.length > 0 ? "warning" : "info",
+        );
       },
     });
   };

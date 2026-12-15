@@ -12,7 +12,7 @@ import type { SubagentInstancesManagerOptions } from "./domain/subagent-instance
 import type { SubagentTemplate } from "./domain/subagent-template.js";
 import type { OutdatedSubagent } from "./domain/subagent-templates-manager.js";
 import piSubagents from "./index.js";
-import { MIGRATE_COMMAND_NAME } from "./migration.js";
+import { MIGRATE_COMMAND_NAME, migrateOutdatedSubagents } from "./migration.js";
 import { makeAgentConfig, makeAgentTemplate } from "./test-helpers.js";
 
 interface MockTemplatesManager {
@@ -32,32 +32,36 @@ let capturedTemplatesManager: MockTemplatesManager | undefined;
 let capturedInstancesManager: MockInstancesManager | undefined;
 let initialOutdated: OutdatedSubagent[] = [];
 
-vi.mock("./domain/subagent-templates-manager.js", () => ({
-  SubagentTemplatesManager: Object.assign(
-    vi.fn().mockImplementation(() => {
-      let enabledSubagents: string[] | null = null;
-      capturedTemplatesManager = {
-        reload: vi.fn().mockResolvedValue(undefined),
-        listTemplates: vi.fn().mockReturnValue([]),
-        listOutdated: vi.fn().mockImplementation(() => initialOutdated),
-        setEnabledTemplates: vi.fn().mockImplementation((names: string[] | null) => {
-          enabledSubagents = names;
-        }),
-        listEnabledTemplates: vi.fn().mockImplementation(() => {
-          const templates = capturedTemplatesManager!.listTemplates() as SubagentTemplate[];
-          return templates.filter(
-            (t) => t.enabled && (enabledSubagents === null || enabledSubagents.includes(t.name)),
-          );
-        }),
-      };
-      return capturedTemplatesManager;
-    }),
-    {
-      getGlobalDir: () => "/home/user/.pi/agent/agents",
-      getProjectDir: (cwd: string) => `${cwd}/.pi/agents`,
-    },
-  ),
-}));
+vi.mock("./domain/subagent-templates-manager.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./domain/subagent-templates-manager.js")>();
+  return {
+    ...original,
+    SubagentTemplatesManager: Object.assign(
+      vi.fn().mockImplementation(() => {
+        let enabledSubagents: string[] | null = null;
+        capturedTemplatesManager = {
+          reload: vi.fn().mockResolvedValue(undefined),
+          listTemplates: vi.fn().mockReturnValue([]),
+          listOutdated: vi.fn().mockImplementation(() => initialOutdated),
+          setEnabledTemplates: vi.fn().mockImplementation((names: string[] | null) => {
+            enabledSubagents = names;
+          }),
+          listEnabledTemplates: vi.fn().mockImplementation(() => {
+            const templates = capturedTemplatesManager!.listTemplates() as SubagentTemplate[];
+            return templates.filter(
+              (t) => t.enabled && (enabledSubagents === null || enabledSubagents.includes(t.name)),
+            );
+          }),
+        };
+        return capturedTemplatesManager;
+      }),
+      {
+        getGlobalDir: () => "/home/user/.pi/agent/agents",
+        getProjectDir: (cwd: string) => `${cwd}/.pi/agents`,
+      },
+    ),
+  };
+});
 
 vi.mock("./domain/subagent-instances-manager.js", () => ({
   SubagentInstancesManager: vi
@@ -75,6 +79,14 @@ vi.mock("./tools/subagent-tool.js", () => ({
 vi.mock("./commands/subagent-templates-menu.js", () => ({
   showSubagentTemplatesMenu: vi.fn(),
 }));
+
+vi.mock("./migration.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./migration.js")>();
+  return {
+    ...original,
+    migrateOutdatedSubagents: vi.fn(),
+  };
+});
 
 type BeforeAgentStartHandler = (
   event: BeforeAgentStartEvent,
@@ -98,12 +110,11 @@ function makeMockCtx(
   entries: unknown[] = [],
   availableModels: unknown[] = [],
   hasUI = false,
-  options: { cwd?: string; isIdle?: boolean } = {},
+  options: { cwd?: string; confirmed?: boolean } = {},
 ): ExtensionContext {
   return {
     cwd: options.cwd ?? "/tmp",
     hasUI,
-    isIdle: vi.fn().mockReturnValue(options.isIdle ?? true),
     model: undefined,
     modelRegistry: {
       getAvailable: vi.fn().mockReturnValue(availableModels),
@@ -114,6 +125,7 @@ function makeMockCtx(
     },
     ui: {
       notify: vi.fn(),
+      confirm: vi.fn().mockResolvedValue(options.confirmed ?? true),
     },
   } as unknown as ExtensionContext;
 }
@@ -501,7 +513,7 @@ describe("piSubagents before_agent_start", () => {
       );
     });
 
-    it("sends migration prompt when /migrate-pi-subagents runs and notifies if already migrated", async () => {
+    it("confirms, runs programmatic migration, reloads templates, and notifies summary", async () => {
       initialOutdated = [
         {
           filePath: "/tmp/.pi/subagents/explorer.md",
@@ -509,37 +521,44 @@ describe("piSubagents before_agent_start", () => {
           source: "project",
           reason: { kind: "legacy_directory" },
         },
-        {
-          filePath: "/tmp/.pi/agents/reviewer.md",
-          targetDir: "/tmp/.pi/agents",
-          source: "project",
-          reason: { kind: "legacy_keys", keys: ["included_tools", "max_turns"] },
-        },
       ];
+      vi.mocked(migrateOutdatedSubagents).mockResolvedValue({
+        migrated: [
+          {
+            sourcePath: "/tmp/.pi/subagents/explorer.md",
+            targetPath: "/tmp/.pi/agents/explorer.md",
+            moved: true,
+            notes: [],
+          },
+        ],
+        skipped: [],
+        removedDirs: ["/tmp/.pi/subagents"],
+      });
+
       const setup = await setupExtension();
+      vi.mocked(setup.pi.getActiveTools).mockReturnValue(["read", "bash"]);
       const cmd = setup.commands.get(MIGRATE_COMMAND_NAME)!;
-      const ctx = makeMockCtx([], [], true, { cwd: "/workspace/app" });
+      const ctx = makeMockCtx([], [], true, { cwd: "/workspace/app", confirmed: true });
 
       await cmd.handler("", ctx);
+      expect(ctx.ui.confirm).toHaveBeenCalledWith(
+        "Migrate outdated subagents?",
+        expect.stringContaining("/tmp/.pi/subagents/explorer.md -> /tmp/.pi/agents/explorer.md"),
+      );
+      expect(migrateOutdatedSubagents).toHaveBeenCalledWith(initialOutdated, {
+        activeTools: ["read", "bash"],
+      });
       expect(setup.templatesManager.reload).toHaveBeenCalledWith("/workspace/app");
-      expect(setup.pi.sendUserMessage).toHaveBeenCalledWith(
-        expect.stringContaining("/tmp/.pi/subagents/explorer.md"),
-      );
-      expect(setup.pi.sendUserMessage).toHaveBeenCalledWith(
-        expect.stringContaining("included_tools, max_turns"),
-      );
-      expect(setup.pi.sendUserMessage).toHaveBeenCalledWith(
-        expect.stringContaining("included_tools: none"),
-      );
+      expect(ctx.ui.notify).toHaveBeenCalledWith("Migrated 1 subagent file.", "info");
 
-      vi.mocked(setup.pi.sendUserMessage).mockClear();
+      vi.mocked(migrateOutdatedSubagents).mockClear();
       initialOutdated = [];
       await cmd.handler("", ctx);
-      expect(setup.pi.sendUserMessage).not.toHaveBeenCalled();
+      expect(migrateOutdatedSubagents).not.toHaveBeenCalled();
       expect(ctx.ui.notify).toHaveBeenCalledWith("No outdated subagents found.", "info");
     });
 
-    it("queues migration prompt as followUp when invoked while agent is streaming", async () => {
+    it("cancels migration without touching files when user declines confirmation", async () => {
       initialOutdated = [
         {
           filePath: "/tmp/.pi/subagents/explorer.md",
@@ -550,13 +569,12 @@ describe("piSubagents before_agent_start", () => {
       ];
       const setup = await setupExtension();
       const cmd = setup.commands.get(MIGRATE_COMMAND_NAME)!;
-      const streamingCtx = makeMockCtx([], [], true, { isIdle: false });
+      const ctx = makeMockCtx([], [], true, { confirmed: false });
 
-      await cmd.handler("", streamingCtx);
-      expect(setup.pi.sendUserMessage).toHaveBeenCalledWith(
-        expect.stringContaining("/tmp/.pi/subagents/explorer.md"),
-        { deliverAs: "followUp" },
-      );
+      await cmd.handler("", ctx);
+      expect(ctx.ui.confirm).toHaveBeenCalled();
+      expect(migrateOutdatedSubagents).not.toHaveBeenCalled();
+      expect(ctx.ui.notify).toHaveBeenCalledWith("Migration cancelled.", "info");
     });
   });
 });

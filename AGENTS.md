@@ -59,7 +59,7 @@ tools: [edit, write, bash]
 tools: edit, write, bash, subagent(explorer, reviewer)
 ```
 
-Outdated files in legacy `subagents/` directories or files in `agents/` using deprecated frontmatter keys are skipped and flagged with a startup warning; `/migrate-pi-subagents` is registered only when outdated files are detected.
+Outdated files in legacy `subagents/` directories or files in `agents/` using deprecated frontmatter keys are skipped and flagged with a startup warning; `/migrate-pi-subagents` is registered only when outdated files are detected and migrates them programmatically after user confirmation.
 
 The `subagent:templates` command opens an interactive terminal menu listing all loaded templates with their source and model.
 
