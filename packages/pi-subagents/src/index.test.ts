@@ -545,9 +545,7 @@ describe("piSubagents before_agent_start", () => {
         "Migrate outdated subagents?",
         expect.stringContaining("/tmp/.pi/subagents/explorer.md -> /tmp/.pi/agents/explorer.md"),
       );
-      expect(migrateOutdatedSubagents).toHaveBeenCalledWith(initialOutdated, {
-        activeTools: ["read", "bash"],
-      });
+      expect(migrateOutdatedSubagents).toHaveBeenCalledWith(initialOutdated);
       expect(setup.templatesManager.reload).toHaveBeenCalledWith("/workspace/app");
       expect(ctx.ui.notify).toHaveBeenCalledWith("Migrated 1 subagent file.", "info");
 

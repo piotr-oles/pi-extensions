@@ -1,7 +1,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CustomEntry, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_INIT_ENTRY_TYPE } from "../constants.js";
-import type { AllowedSubagents, SubagentTemplate, TemplateTools } from "./subagent-template.js";
+import type { SubagentTemplate, TemplateTools } from "./subagent-template.js";
 
 export const MAX_SUBAGENT_DEPTH = 3;
 
@@ -32,13 +32,12 @@ export function readSubagentConfig(ctx: ExtensionContext): SubagentConfig | unde
   return normalizeSubagentConfig(initEntry?.data?.config);
 }
 
-interface LegacyTemplateShape {
+interface StoredTemplateShape {
   readonly name?: unknown;
   readonly description?: unknown;
   readonly instructions?: unknown;
   readonly tools?: unknown;
   readonly disallowedTools?: unknown;
-  readonly allowedSubagents?: unknown;
   readonly skills?: unknown;
   readonly model?: unknown;
   readonly effort?: unknown;
@@ -63,7 +62,7 @@ export function normalizeSubagentConfig(raw: unknown): SubagentConfig | undefine
   }
 
   return {
-    template: normalizeSubagentTemplate(candidate.template as LegacyTemplateShape),
+    template: normalizeSubagentTemplate(candidate.template as StoredTemplateShape),
     model: typeof candidate.model === "string" ? candidate.model : undefined,
     thinkingLevel: candidate.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
     maxTurns: typeof candidate.maxTurns === "number" ? candidate.maxTurns : undefined,
@@ -80,7 +79,7 @@ export function normalizeSubagentConfig(raw: unknown): SubagentConfig | undefine
   };
 }
 
-function normalizeSubagentTemplate(raw: LegacyTemplateShape): SubagentTemplate {
+function normalizeSubagentTemplate(raw: StoredTemplateShape): SubagentTemplate {
   const skills = normalizeStringArray(raw.skills) ?? normalizeStringArray(raw.includedSkills);
   const effort = (raw.effort ?? raw.thinkingLevel) as ThinkingLevel | undefined;
 
@@ -101,22 +100,23 @@ function normalizeSubagentTemplate(raw: LegacyTemplateShape): SubagentTemplate {
   };
 }
 
-function normalizeTemplateTools(raw: LegacyTemplateShape): TemplateTools {
+function normalizeTemplateTools(raw: StoredTemplateShape): TemplateTools {
   if (isTemplateTools(raw.tools)) {
     return raw.tools;
   }
 
-  const legacyTools = normalizeStringArray(raw.tools) ?? normalizeStringArray(raw.includedTools);
-  const legacySubagents = normalizeLegacySubagents(raw.allowedSubagents, raw.includedSubagents);
+  const legacyTools = normalizeStringArray(raw.includedTools);
+  const legacySubagents = normalizeStringArray(raw.includedSubagents);
+  const hasSubagents = legacySubagents !== undefined && legacySubagents.length > 0;
 
-  if (legacyTools === undefined && legacySubagents.kind === "none") {
+  if (legacyTools === undefined && !hasSubagents) {
     return { kind: "inherit" };
   }
 
   return {
     kind: "allowlist",
     tools: (legacyTools ?? []).filter((t) => t.toLowerCase() !== "subagent"),
-    subagents: legacySubagents,
+    subagents: hasSubagents ? { kind: "only", names: legacySubagents } : { kind: "none" },
   };
 }
 
@@ -126,26 +126,6 @@ function isTemplateTools(value: unknown): value is TemplateTools {
   }
   const kind = (value as { kind?: unknown }).kind;
   return kind === "inherit" || kind === "allowlist";
-}
-
-function normalizeLegacySubagents(
-  allowedSubagents: unknown,
-  includedSubagents: unknown,
-): AllowedSubagents {
-  if (typeof allowedSubagents === "object" && allowedSubagents !== null) {
-    const candidate = allowedSubagents as Partial<AllowedSubagents>;
-    if (candidate.kind === "all" || candidate.kind === "none") {
-      return { kind: candidate.kind };
-    }
-    if (candidate.kind === "only" && Array.isArray(candidate.names)) {
-      return { kind: "only", names: [...candidate.names] };
-    }
-  }
-  const names = normalizeStringArray(includedSubagents);
-  if (names && names.length > 0) {
-    return { kind: "only", names };
-  }
-  return { kind: "none" };
 }
 
 function normalizeStringArray(value: unknown): string[] | undefined {

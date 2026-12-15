@@ -1,14 +1,18 @@
-import { access, mkdir, readdir, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { stringify as stringifyYaml } from "yaml";
+import type { SubagentSource } from "./domain/subagent-template.js";
 import {
   LEGACY_FRONTMATTER_KEYS,
   type OutdatedSubagent,
+  parseTemplateFile,
+  readMarkdownFiles,
 } from "./domain/subagent-templates-manager.js";
 
 export const MIGRATE_COMMAND_NAME = "migrate-pi-subagents";
 
-const MAX_NAME_LENGTH = 256;
 const LEGACY_KEYS_SET: ReadonlySet<string> = new Set(LEGACY_FRONTMATTER_KEYS);
 
 const CANONICAL_KEY_ORDER = [
@@ -23,10 +27,6 @@ const CANONICAL_KEY_ORDER = [
   "skills",
   "enabled",
 ] as const;
-
-export interface MigrateOptions {
-  readonly activeTools: readonly string[];
-}
 
 export interface MigratedFile {
   readonly sourcePath: string;
@@ -94,23 +94,15 @@ export function formatMigrationSummary(report: MigrationReport): string {
 
 export async function migrateOutdatedSubagents(
   outdated: readonly OutdatedSubagent[],
-  options: MigrateOptions,
 ): Promise<MigrationReport> {
   const migrated: MigratedFile[] = [];
   const skipped: SkippedFile[] = [];
   const candidateDirsToRemove = new Set<string>();
+  const namesByTargetDir = await indexExistingTemplateNames(outdated);
 
   for (const item of outdated) {
     const moved = item.reason.kind === "legacy_directory";
     const targetPath = moved ? join(item.targetDir, basename(item.filePath)) : item.filePath;
-
-    if (moved && (await fileExists(targetPath))) {
-      skipped.push({
-        filePath: item.filePath,
-        reason: `target already exists: ${targetPath}`,
-      });
-      continue;
-    }
 
     let content: string;
     try {
@@ -138,18 +130,51 @@ export async function migrateOutdatedSubagents(
     }
 
     const fallbackName = basename(item.filePath, ".md");
-    const transformed = transformFrontmatter(frontmatter, fallbackName, options.activeTools);
+    const transformed = transformFrontmatter(frontmatter, fallbackName);
     if (!transformed.ok) {
       skipped.push({ filePath: item.filePath, reason: transformed.reason });
       continue;
     }
 
-    const serialized = serializeTemplateMarkdown(transformed.frontmatter, body);
-    await mkdir(dirname(targetPath), { recursive: true });
-    await writeFile(targetPath, serialized, "utf-8");
+    let serialized: string;
+    try {
+      serialized = serializeTemplateMarkdown(transformed.frontmatter, body);
+    } catch (error: unknown) {
+      skipped.push({
+        filePath: item.filePath,
+        reason: `failed to serialize YAML (${error instanceof Error ? error.message : String(error)})`,
+      });
+      continue;
+    }
 
-    if (moved) {
-      await unlink(item.filePath);
+    const validated = validateMigratedContent(targetPath, serialized, item.source);
+    if (!validated.ok) {
+      skipped.push({ filePath: item.filePath, reason: validated.reason });
+      continue;
+    }
+
+    const dirNames = namesByTargetDir.get(item.targetDir) ?? new Map<string, string>();
+    const lowerName = validated.name.toLowerCase();
+    const existingOwner = dirNames.get(lowerName);
+    if (existingOwner !== undefined && existingOwner !== targetPath) {
+      skipped.push({
+        filePath: item.filePath,
+        reason: `name "${validated.name}" conflicts with existing template in ${basename(existingOwner)}`,
+      });
+      continue;
+    }
+
+    const writeResult = await writeMigratedFile(item.filePath, targetPath, serialized, moved);
+    if (!writeResult.ok) {
+      skipped.push({ filePath: item.filePath, reason: writeResult.reason });
+      continue;
+    }
+
+    dirNames.set(lowerName, targetPath);
+    namesByTargetDir.set(item.targetDir, dirNames);
+
+    const notes = [...transformed.notes, ...writeResult.notes];
+    if (moved && writeResult.sourceDeleted) {
       candidateDirsToRemove.add(dirname(item.filePath));
     }
 
@@ -157,23 +182,11 @@ export async function migrateOutdatedSubagents(
       sourcePath: item.filePath,
       targetPath,
       moved,
-      notes: transformed.notes,
+      notes,
     });
   }
 
-  const removedDirs: string[] = [];
-  for (const dir of candidateDirsToRemove) {
-    try {
-      const remaining = await readdir(dir);
-      if (remaining.length === 0) {
-        await rmdir(dir);
-        removedDirs.push(dir);
-      }
-    } catch {
-      // Ignore cleanup errors for directories that no longer exist or cannot be removed.
-    }
-  }
-
+  const removedDirs = await removeEmptyDirs(candidateDirsToRemove);
   return { migrated, skipped, removedDirs };
 }
 
@@ -181,24 +194,12 @@ type TransformResult =
   | { readonly ok: true; readonly frontmatter: Record<string, unknown>; readonly notes: string[] }
   | { readonly ok: false; readonly reason: string };
 
-function transformFrontmatter(
-  fm: Record<string, unknown>,
-  fallbackName: string,
-  activeTools: readonly string[],
-): TransformResult {
+function transformFrontmatter(fm: Record<string, unknown>, fallbackName: string): TransformResult {
   const notes: string[] = [];
   const next: Record<string, unknown> = {};
 
   const rawName =
     typeof fm.name === "string" && fm.name.trim().length > 0 ? fm.name.trim() : fallbackName;
-  if (
-    rawName.length === 0 ||
-    rawName.length > MAX_NAME_LENGTH ||
-    rawName.startsWith("-") ||
-    rawName.includes(":")
-  ) {
-    return { ok: false, reason: `invalid agent name "${rawName}"` };
-  }
   next.name = rawName;
 
   const rawDesc = typeof fm.description === "string" ? fm.description.trim() : "";
@@ -228,9 +229,12 @@ function transformFrontmatter(
     next.graceTurns = graceTurns;
   }
 
-  const migratedTools = migrateTools(fm, activeTools, notes);
-  if (migratedTools !== undefined) {
-    next.tools = migratedTools;
+  const toolsResult = migrateTools(fm, notes);
+  if (!toolsResult.ok) {
+    return toolsResult;
+  }
+  if (toolsResult.tools !== undefined) {
+    next.tools = toolsResult.tools;
   }
 
   if (fm.disallowedTools !== undefined && fm.disallowedTools !== null) {
@@ -250,7 +254,7 @@ function transformFrontmatter(
     if (key in next || LEGACY_KEYS_SET.has(key)) {
       continue;
     }
-    if (value !== undefined && value !== null) {
+    if (value !== undefined) {
       next[key] = value;
     }
   }
@@ -258,11 +262,11 @@ function transformFrontmatter(
   return { ok: true, frontmatter: next, notes };
 }
 
-function migrateTools(
-  fm: Record<string, unknown>,
-  activeTools: readonly string[],
-  notes: string[],
-): unknown {
+type MigrateToolsResult =
+  | { readonly ok: true; readonly tools: unknown }
+  | { readonly ok: false; readonly reason: string };
+
+function migrateTools(fm: Record<string, unknown>, notes: string[]): MigrateToolsResult {
   const legacyTools = parseLegacyList(fm.included_tools);
   const legacySubagents = parseLegacyList(fm.included_subagents);
   const subagentEntry =
@@ -272,35 +276,53 @@ function migrateTools(
 
   if (fm.tools !== undefined && fm.tools !== null) {
     if (!subagentEntry) {
-      return fm.tools;
+      return { ok: true, tools: fm.tools };
     }
     const existing = Array.isArray(fm.tools)
-      ? fm.tools.map(String)
+      ? fm.tools.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)
       : typeof fm.tools === "string"
         ? fm.tools
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean)
         : [];
-    const hasSubagent = existing.some((t) => t.toLowerCase().startsWith("subagent"));
-    return hasSubagent ? fm.tools : [...existing, subagentEntry];
+    const hasScopedSubagent = existing.some((t) => t.toLowerCase().startsWith("subagent("));
+    if (hasScopedSubagent) {
+      return { ok: true, tools: fm.tools };
+    }
+    const hasBareSubagent = existing.some((t) => t.toLowerCase() === "subagent");
+    if (hasBareSubagent) {
+      return {
+        ok: true,
+        tools: existing.map((t) => (t.toLowerCase() === "subagent" ? subagentEntry : t)),
+      };
+    }
+    notes.push("dropped included_subagents because tools did not include subagent");
+    return { ok: true, tools: fm.tools };
   }
 
   if (legacyTools && legacyTools.length > 0) {
-    if (!subagentEntry) {
-      return legacyTools;
-    }
+    const hadSubagent = legacyTools.some((t) => t.toLowerCase() === "subagent");
     const nonSubagent = legacyTools.filter((t) => t.toLowerCase() !== "subagent");
-    return [...nonSubagent, subagentEntry];
+
+    if (!subagentEntry) {
+      return { ok: true, tools: nonSubagent };
+    }
+    if (hadSubagent) {
+      return { ok: true, tools: [...nonSubagent, subagentEntry] };
+    }
+    notes.push("dropped included_subagents because included_tools did not include subagent");
+    return { ok: true, tools: nonSubagent };
   }
 
   if (subagentEntry) {
-    const nonSubagent = activeTools.filter((t) => t.toLowerCase() !== "subagent");
-    notes.push("expanded tools from active tools for included_subagents — review tools list");
-    return [...nonSubagent, subagentEntry];
+    return {
+      ok: false,
+      reason: `uses included_subagents without included_tools — migrate manually with an explicit tools list including ${subagentEntry}`,
+    };
   }
 
-  return undefined;
+  return { ok: true, tools: undefined };
 }
 
 function migrateSkills(fm: Record<string, unknown>): unknown {
@@ -333,67 +355,158 @@ function parseLegacyList(value: unknown): string[] | undefined {
 }
 
 function serializeTemplateMarkdown(frontmatter: Record<string, unknown>, body: string): string {
-  const orderedKeys = [
-    ...CANONICAL_KEY_ORDER.filter((key) => key in frontmatter),
-    ...Object.keys(frontmatter).filter(
-      (key) => !(CANONICAL_KEY_ORDER as readonly string[]).includes(key),
-    ),
-  ];
-
-  const lines = ["---"];
-  for (const key of orderedKeys) {
-    lines.push(serializeYamlField(key, frontmatter[key]));
+  const ordered: Record<string, unknown> = {};
+  for (const key of CANONICAL_KEY_ORDER) {
+    if (key in frontmatter) {
+      ordered[key] = frontmatter[key];
+    }
   }
-  lines.push("---");
+  for (const [key, value] of Object.entries(frontmatter)) {
+    if (!(key in ordered)) {
+      ordered[key] = value;
+    }
+  }
 
+  const yamlBlock = stringifyYaml(ordered).trimEnd();
+  const header = `---\n${yamlBlock}\n---`;
   const trimmedBody = body.replace(/^\r?\n/, "");
   if (trimmedBody.length === 0) {
-    return `${lines.join("\n")}\n`;
+    return `${header}\n`;
   }
-  return `${lines.join("\n")}\n\n${trimmedBody}${trimmedBody.endsWith("\n") ? "" : "\n"}`;
+  return `${header}\n\n${trimmedBody}${trimmedBody.endsWith("\n") ? "" : "\n"}`;
 }
 
-function serializeYamlField(key: string, value: unknown): string {
-  if (Array.isArray(value)) {
-    if (value.length === 0) {
-      return `${key}: []`;
-    }
-    const items = value.map((item) => `  - ${serializeYamlScalar(item)}`);
-    return `${key}:\n${items.join("\n")}`;
-  }
-  return `${key}: ${serializeYamlScalar(value)}`;
-}
-
-const SAFE_BARE_STRING = /^[A-Za-z0-9._/][A-Za-z0-9 ._/@()+-]*$/;
-const YAML_RESERVED_WORDS = /^(true|false|null|yes|no|on|off|~)$/i;
-const YAML_NUMBER_LIKE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
-
-function serializeYamlScalar(value: unknown): string {
-  if (typeof value === "boolean" || typeof value === "number") {
-    return String(value);
-  }
-  if (typeof value === "string") {
-    if (
-      value.length > 0 &&
-      value === value.trim() &&
-      SAFE_BARE_STRING.test(value) &&
-      !YAML_RESERVED_WORDS.test(value) &&
-      !YAML_NUMBER_LIKE.test(value) &&
-      !value.includes(": ") &&
-      !value.includes(" #")
-    ) {
-      return value;
-    }
-    return JSON.stringify(value);
-  }
-  return JSON.stringify(value);
-}
-
-async function fileExists(path: string): Promise<boolean> {
+function validateMigratedContent(
+  targetPath: string,
+  serialized: string,
+  source: SubagentSource,
+): { readonly ok: true; readonly name: string } | { readonly ok: false; readonly reason: string } {
+  let parsed: ReturnType<typeof parseTemplateFile>;
   try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
+    parsed = parseTemplateFile(targetPath, serialized, source);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      reason: `migrated output failed YAML parse (${error instanceof Error ? error.message : String(error)})`,
+    };
   }
+  if (parsed.kind !== "template") {
+    return {
+      ok: false,
+      reason:
+        parsed.kind === "outdated"
+          ? `migrated output still contains deprecated keys (${parsed.keys.join(", ")})`
+          : "migrated output failed template validation (check name and description)",
+    };
+  }
+  return { ok: true, name: parsed.template.name };
+}
+
+async function indexExistingTemplateNames(
+  outdated: readonly OutdatedSubagent[],
+): Promise<Map<string, Map<string, string>>> {
+  const result = new Map<string, Map<string, string>>();
+  const seenDirs = new Map<string, SubagentSource>();
+  for (const item of outdated) {
+    if (!seenDirs.has(item.targetDir)) {
+      seenDirs.set(item.targetDir, item.source);
+    }
+  }
+
+  await Promise.all(
+    Array.from(seenDirs.entries()).map(async ([dir, source]) => {
+      const names = new Map<string, string>();
+      const files = await readMarkdownFiles(dir);
+      for (const file of files) {
+        const filePath = join(dir, file);
+        try {
+          const content = await readFile(filePath, "utf-8");
+          const parsed = parseTemplateFile(filePath, content, source);
+          if (parsed.kind === "template") {
+            names.set(parsed.template.name.toLowerCase(), filePath);
+          }
+        } catch {
+          // Ignore unreadable or unparseable files in target dir.
+        }
+      }
+      result.set(dir, names);
+    }),
+  );
+
+  return result;
+}
+
+type WriteResult =
+  | { readonly ok: true; readonly sourceDeleted: boolean; readonly notes: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
+async function writeMigratedFile(
+  sourcePath: string,
+  targetPath: string,
+  serialized: string,
+  moved: boolean,
+): Promise<WriteResult> {
+  if (moved) {
+    try {
+      await mkdir(dirname(targetPath), { recursive: true });
+      await writeFile(targetPath, serialized, { encoding: "utf-8", flag: "wx" });
+    } catch (error: unknown) {
+      if (isErrnoException(error) && error.code === "EEXIST") {
+        return { ok: false, reason: `target already exists: ${targetPath}` };
+      }
+      return {
+        ok: false,
+        reason: `failed to write ${targetPath} (${error instanceof Error ? error.message : String(error)})`,
+      };
+    }
+
+    try {
+      await unlink(sourcePath);
+      return { ok: true, sourceDeleted: true, notes: [] };
+    } catch (error: unknown) {
+      return {
+        ok: true,
+        sourceDeleted: false,
+        notes: [
+          `could not delete legacy source file (${error instanceof Error ? error.message : String(error)}) — both copies remain`,
+        ],
+      };
+    }
+  }
+
+  const tmpPath = join(
+    dirname(targetPath),
+    `.migrate-${basename(targetPath)}-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+  );
+  try {
+    await writeFile(tmpPath, serialized, { encoding: "utf-8", flag: "wx" });
+    await rename(tmpPath, targetPath);
+    return { ok: true, sourceDeleted: false, notes: [] };
+  } catch (error: unknown) {
+    await unlink(tmpPath).catch(() => {});
+    return {
+      ok: false,
+      reason: `failed to update ${targetPath} (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+}
+
+async function removeEmptyDirs(dirs: ReadonlySet<string>): Promise<string[]> {
+  const removed: string[] = [];
+  for (const dir of dirs) {
+    try {
+      const remaining = await readdir(dir);
+      if (remaining.length === 0) {
+        await rmdir(dir);
+        removed.push(dir);
+      }
+    } catch {
+      // Ignore cleanup errors for directories that no longer exist or cannot be removed.
+    }
+  }
+  return removed;
+}
+
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  return value instanceof Error && "code" in value;
 }

@@ -51,9 +51,7 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
           ctx.ui.notify("Migration cancelled.", "info");
           return;
         }
-        const report = await migrateOutdatedSubagents(outdated, {
-          activeTools: pi.getActiveTools(),
-        });
+        const report = await migrateOutdatedSubagents(outdated);
         await templatesManager.reload(ctx.cwd);
         ctx.ui.notify(
           formatMigrationSummary(report),

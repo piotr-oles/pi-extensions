@@ -210,12 +210,12 @@ export class SubagentTemplatesManager {
   }
 }
 
-type ParsedTemplateResult =
+export type ParsedTemplateResult =
   | { readonly kind: "template"; readonly template: SubagentTemplate }
   | { readonly kind: "outdated"; readonly keys: readonly LegacyFrontmatterKey[] }
   | { readonly kind: "skip" };
 
-async function readMarkdownFiles(dir: string): Promise<string[]> {
+export async function readMarkdownFiles(dir: string): Promise<string[]> {
   let entries: string[];
   try {
     entries = (await readdir(dir)).filter((file) => file.endsWith(".md")).sort();
@@ -237,7 +237,7 @@ async function readMarkdownFiles(dir: string): Promise<string[]> {
   return checks.filter((file): file is string => file !== undefined);
 }
 
-function parseTemplateFile(
+export function parseTemplateFile(
   filePath: string,
   content: string,
   source: SubagentSource,
