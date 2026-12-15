@@ -37,6 +37,10 @@ export default async function piSubagents(pi: ExtensionAPI): Promise<void> {
     }
   });
 
+  pi.on("session_tree", (_event, ctx) => {
+    instanceManager.restore(ctx.sessionManager.getBranch());
+  });
+
   pi.on("session_shutdown", () => {
     usageForwarder.dispose();
   });

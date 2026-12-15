@@ -67,6 +67,14 @@ export class SubagentStore {
     }
   }
 
+  pruneDone(keep: (done: DoneSubagent) => boolean): void {
+    for (const [id, entry] of this.done) {
+      if (entry.instance.status === "done" && !keep(entry.instance)) {
+        this.done.delete(id);
+      }
+    }
+  }
+
   enqueue(params: EnqueueSubagentParams): void {
     const entry: SubagentEntry = {
       instance: params.queued,

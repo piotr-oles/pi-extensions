@@ -69,13 +69,20 @@ export class SubagentInstancesManager {
   restore(entries: readonly SessionEntry[]): void {
     this.ids.clear();
     this.nextId = 1;
+    const branchSessionFiles = new Map<SubagentId, string | undefined>();
     for (const { toolCallId, details } of readPersistedSubagents(entries)) {
       this.ids.set(toolCallId, details.id);
+      branchSessionFiles.set(details.id, details.sessionFile);
       const numericId = Number.parseInt(details.id, 10);
       if (String(numericId) === details.id && numericId >= this.nextId) {
         this.nextId = numericId + 1;
       }
     }
+    this.store.pruneDone(
+      (done) =>
+        branchSessionFiles.has(done.id) &&
+        branchSessionFiles.get(done.id) === done.session.sessionFile,
+    );
   }
 
   id(toolCallId: ToolCallId): SubagentId {

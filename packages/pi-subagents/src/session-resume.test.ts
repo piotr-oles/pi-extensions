@@ -184,7 +184,7 @@ describe("pi-subagents session lifecycle", () => {
     expect(result.details.id).toBe("3");
   });
 
-  it("document broken subagent pruning on session_tree branch switch", async () => {
+  it("prunes abandoned subagents and resets ids on session_tree branch switch", async () => {
     const file1 = createSessionFile("subagent-1.jsonl");
     const file2 = createSessionFile("subagent-2.jsonl");
     const file2New = createSessionFile("subagent-2-new.jsonl");
@@ -227,15 +227,25 @@ describe("pi-subagents session lifecycle", () => {
     ]);
     await handlers.get("session_tree")?.({ type: "session_tree" }, branchedCtx);
 
-    const abandoned = await tool.execute(
-      "tc-follow-abandoned",
-      { id: "2", name: "developer", description: "Follow abandoned", prompt: "continue" },
+    await expect(
+      tool.execute(
+        "tc-follow-abandoned",
+        { id: "2", name: "developer", description: "Follow abandoned", prompt: "continue" },
+        undefined,
+        undefined,
+        branchedCtx,
+      ),
+    ).rejects.toThrow("Unknown subagent instance with id 2.");
+
+    const followUp1 = await tool.execute(
+      "tc-follow-1",
+      { id: "1", name: "developer", description: "Follow first", prompt: "more" },
       undefined,
       undefined,
       branchedCtx,
     );
-    // Broken: session_tree is not handled, so abandoned subagent #2 stays reachable in memory
-    expect(abandoned.details.id).toBe("2");
+    expect(followUp1.details.id).toBe("1");
+    expect(SessionManager.open).not.toHaveBeenCalled();
 
     const spawnedOnBranch = await tool.execute(
       "tc-new-2",
@@ -244,7 +254,6 @@ describe("pi-subagents session lifecycle", () => {
       undefined,
       branchedCtx,
     );
-    // Broken: next id is not reset to the active branch, so it skips to "3"
-    expect(spawnedOnBranch.details.id).toBe("3");
+    expect(spawnedOnBranch.details.id).toBe("2");
   });
 });
