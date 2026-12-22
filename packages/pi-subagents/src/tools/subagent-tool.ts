@@ -92,13 +92,10 @@ export function createSubagentTool(deps: SubagentToolDeps) {
         }
       }
 
-      if (done.result.status === "error") {
-        throw new Error(done.result.error);
-      }
-
       return {
         content: buildSubagentResponse(done),
         details: done.toEntry(),
+        ...(done.result.status === "error" ? { isError: true } : {}),
       };
     },
     /** Custom rendering for tool call display */
@@ -115,7 +112,7 @@ export function createSubagentTool(deps: SubagentToolDeps) {
     },
     /** Custom rendering for tool result display */
     renderResult(result, _options, theme, context): Component {
-      if (context.isError) {
+      if (context.isError && !isSubagentSessionEntry(result.details)) {
         if (context.lastComponent instanceof SubagentToolResultComponent) {
           context.lastComponent.dispose();
         }
@@ -134,6 +131,15 @@ export function createSubagentTool(deps: SubagentToolDeps) {
       return context.lastComponent;
     },
   });
+}
+
+function isSubagentSessionEntry(value: unknown): value is SubagentSessionEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "status" in value &&
+    (value.status === "queued" || value.status === "running" || value.status === "done")
+  );
 }
 
 function buildSubagentResponse(done: DoneSubagent): TextContent[] {
