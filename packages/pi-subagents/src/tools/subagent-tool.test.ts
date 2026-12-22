@@ -226,6 +226,46 @@ describe("subagent tool", () => {
     expect(result.details.config.includedSubagents).toEqual([]);
   });
 
+  it("document broken provider error drops subagent id and details", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-subagents-err-"));
+    tempDirs.push(dir);
+    const sessionFile = join(dir, "subagent-1.jsonl");
+    const session = Object.assign(
+      new ScriptedSessionBuilder().providerError(providerError).build(),
+      { sessionFile },
+    );
+    vi.mocked(createAgentSession).mockResolvedValue({ session } as never);
+
+    const ctx = makeContext();
+    const templatesManager = new SubagentTemplatesManager(dir);
+    vi.spyOn(templatesManager, "getTemplate").mockReturnValue(
+      makeAgentTemplate({ name: "developer" }),
+    );
+    const tool = createSubagentTool({
+      pi: {
+        getActiveTools: vi.fn().mockReturnValue(["read"]),
+        getThinkingLevel: vi.fn().mockReturnValue("medium"),
+      } as unknown as ExtensionAPI,
+      instanceManager: new SubagentInstancesManager(1),
+      templatesManager,
+    });
+
+    const execution = tool.execute(
+      "tc-err-1",
+      {
+        name: "developer",
+        description: "Initial task",
+        prompt: "first attempt",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    // Broken: throwing discards the subagent id and details, so the agent cannot resume it.
+    await expect(execution).rejects.toThrow(providerError);
+  });
+
   it("fails a follow-up tool call when provider returns an error", async () => {
     const ctx = makeContext();
     const instanceManager = await makeFailedManager(ctx);
