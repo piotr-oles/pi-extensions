@@ -1,3 +1,10 @@
+# [@piotr-oles/pi-subagents-v2.0.1](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v2.0.0...@piotr-oles/pi-subagents-v2.0.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **pi-subagents:** allow resuming errored subagents ([#87](https://github.com/piotr-oles/pi-extensions/issues/87)) ([ff1562f](https://github.com/piotr-oles/pi-extensions/commit/ff1562fb087adc3195c409491c4513a3f21a03ab))
+
 # [@piotr-oles/pi-subagents-v2.0.0](https://github.com/piotr-oles/pi-extensions/compare/@piotr-oles/pi-subagents-v1.3.1...@piotr-oles/pi-subagents-v2.0.0) (2026-12-15)
 
 

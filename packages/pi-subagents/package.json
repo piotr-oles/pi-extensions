@@ -1,6 +1,6 @@
 {
   "name": "@piotr-oles/pi-subagents",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Pi Agent extension: spawn specialized subagents with isolated sessions",
   "repository": {
     "type": "git",
