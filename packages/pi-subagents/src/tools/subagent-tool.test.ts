@@ -226,6 +226,82 @@ describe("subagent tool", () => {
     expect(result.details.config.includedSubagents).toEqual([]);
   });
 
+  it("returns id and details on provider error so follow-up can resume the subagent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-subagents-err-"));
+    tempDirs.push(dir);
+    const sessionFile = join(dir, "subagent-1.jsonl");
+    const session = Object.assign(
+      new ScriptedSessionBuilder().providerError(providerError).build(),
+      { sessionFile },
+    );
+    vi.mocked(createAgentSession).mockResolvedValue({ session } as never);
+
+    const ctx = makeContext();
+    const templatesManager = new SubagentTemplatesManager(dir);
+    vi.spyOn(templatesManager, "getTemplate").mockReturnValue(
+      makeAgentTemplate({ name: "developer" }),
+    );
+    const tool = createSubagentTool({
+      pi: {
+        getActiveTools: vi.fn().mockReturnValue(["read"]),
+        getThinkingLevel: vi.fn().mockReturnValue("medium"),
+      } as unknown as ExtensionAPI,
+      instanceManager: new SubagentInstancesManager(1),
+      templatesManager,
+    });
+
+    const failed = await tool.execute(
+      "tc-err-1",
+      {
+        name: "developer",
+        description: "Initial task",
+        prompt: "first attempt",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(failed.isError).toBe(true);
+    expect(failed.content).toEqual([
+      {
+        type: "text",
+        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}\nResume with id "1" to continue from its saved session.`,
+      },
+    ]);
+    expect(failed.details).toMatchObject({
+      status: "done",
+      id: "1",
+      sessionFile,
+      result: { status: "error", error: providerError },
+    });
+
+    const recoveredSession = new ScriptedSessionBuilder().complete("recovered answer").build();
+    session.prompt = recoveredSession.prompt.bind(recoveredSession);
+    session.subscribe = recoveredSession.subscribe.bind(recoveredSession);
+    session.getLastAssistantText = recoveredSession.getLastAssistantText.bind(recoveredSession);
+
+    const resumed = await tool.execute(
+      "tc-err-2",
+      {
+        id: failed.details.id,
+        name: "developer",
+        description: "Resume after error",
+        prompt: "continue",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(resumed.isError).toBeUndefined();
+    expect(resumed.content).toEqual([
+      { type: "text", text: 'Subagent "developer" with id 1 completed.' },
+      { type: "text", text: "recovered answer" },
+    ]);
+    expect(resumed.details.id).toBe("1");
+  });
+
   it("fails a follow-up tool call when provider returns an error", async () => {
     const ctx = makeContext();
     const instanceManager = await makeFailedManager(ctx);
@@ -239,7 +315,7 @@ describe("subagent tool", () => {
       templatesManager: new SubagentTemplatesManager(ctx.cwd),
     });
 
-    const execution = tool.execute(
+    const result = await tool.execute(
       "tool-call-1",
       {
         id: "1",
@@ -252,7 +328,18 @@ describe("subagent tool", () => {
       ctx,
     );
 
-    await expect(execution).rejects.toThrow(providerError);
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}\nResume with id "1" to continue from its saved session.`,
+      },
+    ]);
+    expect(result.details).toMatchObject({
+      status: "done",
+      id: "1",
+      result: { status: "error", error: providerError },
+    });
   });
 
   it("restores the working indicator when subagent startup fails", async () => {

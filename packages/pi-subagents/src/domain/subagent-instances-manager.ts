@@ -366,8 +366,7 @@ function readPersistedSubagents(
     if (
       entry.type === "message" &&
       entry.message.role === "toolResult" &&
-      entry.message.toolName === "subagent" &&
-      !entry.message.isError
+      entry.message.toolName === "subagent"
     ) {
       const details: unknown = entry.message.details;
       if (isDoneSubagentSessionEntry(details)) {

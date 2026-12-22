@@ -2,11 +2,11 @@ import { type Static, Type } from "typebox";
 
 export const SubagentToolParams = Type.Object({
   name: Type.String({
-    description: "Name of subagent template to spawn. Required for both spawn and follow-up.",
+    description: "Name of subagent template. Required for both spawn and resume.",
   }),
   id: Type.Optional(
     Type.String({
-      description: "ID of a done subagent to follow-up.",
+      description: "ID of a stopped subagent to resume.",
     }),
   ),
   description: Type.String({
