@@ -334,4 +334,67 @@ describe("pi-subagents session lifecycle", () => {
     expect(result.details.config.template.effort).toBe("high");
     expect(result.details.config.includedTools).toEqual(["read"]);
   });
+
+  it("document broken session restore skips persisted errored subagent", async () => {
+    const file1 = createSessionFile("subagent-errored.jsonl");
+    const erroredEntry = {
+      type: "message",
+      id: "entry-errored",
+      parentId: null,
+      timestamp: "2026-01-01T00:00:00.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "tc-errored",
+        toolName: "subagent",
+        content: [
+          {
+            type: "text",
+            text: 'Subagent "developer" with id 1 failed.\nError: fetch failed: Connect Timeout Error',
+          },
+        ],
+        isError: true,
+        timestamp: 1000,
+        details: {
+          status: "done",
+          result: { status: "error", error: "fetch failed: Connect Timeout Error" },
+          id: "1",
+          prompt: "initial",
+          description: "Initial",
+          config: makeAgentConfig({
+            template: makeAgentTemplate({ name: "developer" }),
+            includedTools: ["read"],
+          }),
+          sessionFile: file1,
+          startedAt: 100,
+          doneAt: 200,
+          duration: 100,
+          turns: 1,
+          usage: undefined,
+          cost: 0.01,
+        },
+      },
+    } as unknown as SessionEntry;
+
+    const reopenedSession = Object.assign(
+      new ScriptedSessionBuilder().complete("resumed after error").build(),
+      { sessionFile: file1 },
+    );
+    vi.mocked(SessionManager.open).mockReturnValue({ appendCustomEntry: vi.fn() } as never);
+    vi.mocked(createAgentSession).mockResolvedValue({ session: reopenedSession } as never);
+
+    const ctx = makeCtx([erroredEntry]);
+    const { tool, handlers } = await startExtension();
+    await handlers.get("session_start")?.({ type: "session_start", reason: "resume" }, ctx);
+
+    // Broken: restore skips toolResult entries with isError true, so follow-up fails after reload.
+    await expect(
+      tool.execute(
+        "tc-follow-errored",
+        { id: "1", name: "developer", description: "Resume errored", prompt: "continue" },
+        undefined,
+        undefined,
+        ctx,
+      ),
+    ).rejects.toThrow("Unknown subagent instance with id 1.");
+  });
 });
