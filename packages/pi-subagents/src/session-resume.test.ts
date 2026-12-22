@@ -335,7 +335,7 @@ describe("pi-subagents session lifecycle", () => {
     expect(result.details.config.includedTools).toEqual(["read"]);
   });
 
-  it("document broken session restore skips persisted errored subagent", async () => {
+  it("resumes a persisted errored subagent after session_start", async () => {
     const file1 = createSessionFile("subagent-errored.jsonl");
     const erroredEntry = {
       type: "message",
@@ -386,15 +386,20 @@ describe("pi-subagents session lifecycle", () => {
     const { tool, handlers } = await startExtension();
     await handlers.get("session_start")?.({ type: "session_start", reason: "resume" }, ctx);
 
-    // Broken: restore skips toolResult entries with isError true, so follow-up fails after reload.
-    await expect(
-      tool.execute(
-        "tc-follow-errored",
-        { id: "1", name: "developer", description: "Resume errored", prompt: "continue" },
-        undefined,
-        undefined,
-        ctx,
-      ),
-    ).rejects.toThrow("Unknown subagent instance with id 1.");
+    const result = await tool.execute(
+      "tc-follow-errored",
+      { id: "1", name: "developer", description: "Resume errored", prompt: "continue" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(SessionManager.open).toHaveBeenCalledWith(file1, expect.any(String));
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toEqual([
+      { type: "text", text: 'Subagent "developer" with id 1 completed.' },
+      { type: "text", text: "resumed after error" },
+    ]);
+    expect(result.details.id).toBe("1");
   });
 });
