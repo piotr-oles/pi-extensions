@@ -27,7 +27,7 @@ export function createSubagentTool(deps: SubagentToolDeps) {
     promptGuidelines: [
       "Use subagent tool to delegate self-contained tasks that don't require back-and-forth.",
       "If asked to spawn multiple subagents, spawn all of them in the same turn, as they will block next turn until done.",
-      "You can follow-up on subagent that finished by calling subagent tool again, but this time with returned id and follow-up prompt.",
+      "Resume any stopped subagent (completed, failed, cancelled, or turn-limited) by passing its returned id.",
       "If user ask you to build/modify subagent, you can find definitions in `~/.pi/agent/agents` and `.pi/agents`.",
     ],
     parameters: SubagentToolParams,
@@ -144,6 +144,7 @@ function isSubagentSessionEntry(value: unknown): value is SubagentSessionEntry {
 
 function buildSubagentResponse(done: DoneSubagent): TextContent[] {
   const subagent = `Subagent "${done.name}" with id ${done.id}`;
+  const resumeHint = `Resume with id "${done.id}" to continue from its saved session.`;
 
   switch (done.result.status) {
     case "completed":
@@ -163,14 +164,18 @@ function buildSubagentResponse(done: DoneSubagent): TextContent[] {
       return [
         {
           type: "text",
-          text: `${subagent} cancelled by the user.`,
+          text: `${subagent} cancelled by the user. ${resumeHint}`,
         },
       ];
     case "error":
       return [
         {
           type: "text",
-          text: [`${subagent} failed.`, `Error: ${done.result.error || "unknown"}`].join("\n"),
+          text: [
+            `${subagent} failed.`,
+            `Error: ${done.result.error || "unknown"}`,
+            resumeHint,
+          ].join("\n"),
         },
       ];
     case "exceeded_limit": {
@@ -179,9 +184,7 @@ function buildSubagentResponse(done: DoneSubagent): TextContent[] {
           return [
             {
               type: "text",
-              text: [
-                `${subagent} exceeded turns limit and didn't respond after asking to wrap up.`,
-              ].join("\n"),
+              text: `${subagent} exceeded turns limit and did not respond after asking to wrap up. ${resumeHint}`,
             },
           ];
       }

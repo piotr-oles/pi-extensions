@@ -266,7 +266,7 @@ describe("subagent tool", () => {
     expect(failed.content).toEqual([
       {
         type: "text",
-        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}`,
+        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}\nResume with id "1" to continue from its saved session.`,
       },
     ]);
     expect(failed.details).toMatchObject({
@@ -332,7 +332,7 @@ describe("subagent tool", () => {
     expect(result.content).toEqual([
       {
         type: "text",
-        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}`,
+        text: `Subagent "developer" with id 1 failed.\nError: ${providerError}\nResume with id "1" to continue from its saved session.`,
       },
     ]);
     expect(result.details).toMatchObject({
